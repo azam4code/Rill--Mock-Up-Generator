@@ -3,6 +3,7 @@ import type { BottleVariant } from '../data/bottles';
 import {
   DEFAULT_ADJUSTMENT,
   type BottleAdjustment,
+  type BottleOverride,
   type BrandConfig,
 } from '../utils/mockupGeometry';
 import { loadImage, renderVesselToCanvas } from '../utils/vesselRenderer';
@@ -14,6 +15,7 @@ interface BottleStageProps {
   studioBgSrc?: string | null;
   config: BrandConfig;
   adjustment?: BottleAdjustment;
+  override?: BottleOverride;
   showGuides?: boolean;
   className?: string;
   renderResolution?: number;
@@ -26,6 +28,7 @@ export const BottleStage: React.FC<BottleStageProps> = ({
   studioBgSrc = null,
   config,
   adjustment = DEFAULT_ADJUSTMENT,
+  override,
   showGuides = false,
   className = '',
   renderResolution = 768,
@@ -35,6 +38,11 @@ export const BottleStage: React.FC<BottleStageProps> = ({
   const [patternImg, setPatternImg] = useState<HTMLImageElement | null>(null);
   const [studioBgImg, setStudioBgImg] = useState<HTMLImageElement | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
+
+  const dprScale =
+    typeof window !== 'undefined' ? Math.max(1.5, Math.min(2.2, window.devicePixelRatio || 1)) : 1.5;
+  const canvasWidth = Math.round(renderResolution * dprScale);
+  const canvasHeight = Math.round((canvasWidth * 1200) / 896);
 
   useEffect(() => {
     let active = true;
@@ -109,6 +117,7 @@ export const BottleStage: React.FC<BottleStageProps> = ({
       transparent: isTransparent,
       patternImg,
       studioBgImg,
+      override,
     });
   }, [
     bottle,
@@ -117,13 +126,13 @@ export const BottleStage: React.FC<BottleStageProps> = ({
     studioBgImg,
     config,
     adjustment,
+    override,
     showGuides,
     fontsReady,
     isTransparent,
+    canvasWidth,
+    canvasHeight,
   ]);
-
-  const canvasWidth = renderResolution;
-  const canvasHeight = Math.round((renderResolution * 1200) / 896);
 
   return (
     <div

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOTTLE_VARIANTS } from '../data/bottles';
 import {
+  buildGroupPlacements,
+  computeCylinderWarpSlices,
   computeParametricBounds,
   computePlacementMetrics,
   createCustomBottle,
@@ -9,8 +11,11 @@ import {
   DEFAULT_BRAND_CONFIG,
   DEFAULT_TRANSFORM,
   EXPORT_DIMENSIONS,
+  GROUP_EXPORT_DIMENSIONS,
   inferBottleTone,
   resolveInkStyle,
+  sortPlacementsByDepth,
+  STUDIO_LOOK_PRESETS,
 } from './mockupGeometry';
 
 test('adaptive ink selects deep forest on light bottles and warm stone on forest bottle', () => {
@@ -97,21 +102,22 @@ test('per-bottle adjustments shift placement predictably and stay clamped', () =
   assert.ok(shifted.logoRect.width > base.logoRect.width);
 });
 
-test('default export preset targets 4K UHD resolution preserving studio aspect ratio', () => {
+test('export presets include 6K, 4K UHD, and 2K Studio plus widescreen group dimensions', () => {
   assert.equal(DEFAULT_BRAND_CONFIG.exportResolution, '4k');
-  assert.equal(DEFAULT_BRAND_CONFIG.exportBackground, 'studio');
-  const dims4k = EXPORT_DIMENSIONS['4k'];
-  assert.equal(dims4k.height, 3840);
-  assert.ok(dims4k.width >= 2868);
-  const ratio4k = dims4k.width / dims4k.height;
-  const ratioBase = 896 / 1200;
-  assert.ok(Math.abs(ratio4k - ratioBase) < 0.001);
+  assert.equal(EXPORT_DIMENSIONS['6k'].height, 4800);
+  assert.equal(EXPORT_DIMENSIONS['4k'].height, 3840);
+  assert.equal(GROUP_EXPORT_DIMENSIONS['4k'].width, 3840);
+  assert.equal(GROUP_EXPORT_DIMENSIONS['4k'].height, 2400);
+  const ratio4k = EXPORT_DIMENSIONS['4k'].width / EXPORT_DIMENSIONS['4k'].height;
+  const ratio6k = EXPORT_DIMENSIONS['6k'].width / EXPORT_DIMENSIONS['6k'].height;
+  assert.ok(Math.abs(ratio4k - ratio6k) < 0.001);
 });
 
 test('pattern defaults to off and studio transform defaults to upright zeroed pose', () => {
   assert.equal(DEFAULT_BRAND_CONFIG.patternMode, 'none');
-  assert.equal(DEFAULT_BRAND_CONFIG.studioBackdrop, 'minimal');
-  assert.equal(DEFAULT_BRAND_CONFIG.studioEffect, 'soft');
+  assert.equal(DEFAULT_BRAND_CONFIG.labelLayout, 'minimal-center');
+  assert.equal(DEFAULT_BRAND_CONFIG.brandFinish, 'silkscreen');
+  assert.equal(DEFAULT_BRAND_CONFIG.collarAccent, 'match');
   assert.deepEqual(DEFAULT_BRAND_CONFIG.transform, DEFAULT_TRANSFORM);
 });
 
@@ -139,18 +145,23 @@ test('createCustomBottle increments code cleanly and assigns tone + closure meta
   assert.equal(custom.closureName, 'Precision Dispensing Pump');
 });
 
-test('3D yaw foreshortens and shifts branding lockup across curved cylinder', () => {
-  const bottle = BOTTLE_VARIANTS[0];
-  const center = computePlacementMetrics(bottle.bounds, bottle.tone, DEFAULT_BRAND_CONFIG);
-  const turnedRight = computePlacementMetrics(
-    bottle.bounds,
-    bottle.tone,
-    DEFAULT_BRAND_CONFIG,
-    DEFAULT_ADJUSTMENT,
-    896 / 1200,
-    28
-  );
+test('cylindrical warp slices foreshorten outer edges and shift with yaw turn', () => {
+  const straight = computeCylinderWarpSlices(500, 140, 0.85, 0, 0, 24);
+  const centerSlice = straight[12];
+  const outerSlice = straight[0];
+  assert.ok(centerSlice.destW > outerSlice.destW, 'center slice wider than curved outer edge');
+  assert.ok(centerSlice.lightFactor > outerSlice.lightFactor, 'front faces receive higher illumination');
 
-  assert.ok(turnedRight.titleAnchor.centerX > center.titleAnchor.centerX);
-  assert.ok(turnedRight.logoRect.width < center.logoRect.width);
+  const turned = computeCylinderWarpSlices(500, 140, 0.85, 25, 0, 24);
+  assert.ok(turned[12].destX > straight[12].destX, 'positive yaw turns center slices rightward');
+});
+
+test('group placements build valid hero trio & editorial lineup sorted back-to-front', () => {
+  const trio = buildGroupPlacements(BOTTLE_VARIANTS, 'hero-trio');
+  assert.equal(trio.length, 6);
+  const sorted = sortPlacementsByDepth(trio);
+  for (let i = 1; i < sorted.length; i++) {
+    assert.ok(sorted[i].zScale >= sorted[i - 1].zScale);
+  }
+  assert.ok(STUDIO_LOOK_PRESETS.length >= 5);
 });

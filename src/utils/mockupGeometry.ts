@@ -3,14 +3,17 @@ import type { BottleTone, BottleVariant, ClosureType, CylinderBounds } from '../
 export type InkMode = 'adaptive' | 'deep-forest' | 'matte-black' | 'warm-stone';
 export type SurfaceMode = 'direct-print' | 'matte-label';
 export type ReusableFinish = 'ingrained' | 'metallic' | 'embossed' | 'simple';
+export type BrandFinish = 'silkscreen' | 'brass-foil' | 'silver-foil' | 'blind-deboss';
+export type LabelLayout = 'minimal-center' | 'side-spine' | 'apothecary-band' | 'monogram-top';
 export type VesselMaterial =
   | 'matte-fiber'
   | 'brushed-aluminum'
   | 'architectural-glass'
   | 'satin-ceramic';
 export type ClosureMaterialMode = 'match-vessel' | 'satin-obsidian' | 'brushed-metal';
+export type CollarAccent = 'match' | 'brass' | 'chrome' | 'obsidian';
 export type ShoulderStyle = 'tapered' | 'chamfered' | 'rounded';
-export type ExportResolution = '4k' | '2k';
+export type ExportResolution = '6k' | '4k' | '2k';
 export type ExportBackground = 'studio' | 'transparent';
 
 export type BottlePatternMode =
@@ -37,6 +40,8 @@ export type StudioEffectPreset =
   | 'botanical-shadow'
   | 'podium'
   | 'vignette';
+
+export type PodiumMaterial = 'travertine' | 'concrete' | 'oak' | 'basalt';
 
 export type BottleShadowStyle =
   | 'soft-contact'
@@ -68,6 +73,29 @@ export const DEFAULT_TRANSFORM: BottleTransform = {
   pitchDeg: 0,
 };
 
+export interface BottleOverride {
+  useCustomPose?: boolean;
+  transform?: BottleTransform;
+  patternMode?: BottlePatternMode;
+}
+
+export type GroupCompositionId = 'editorial-lineup' | 'hero-trio' | 'elevated-cascade' | 'dynamic-float';
+
+export interface GroupBottlePlacement {
+  bottleId: string;
+  visible: boolean;
+  /** Normalized horizontal center [0.08..0.92] on group canvas */
+  x: number;
+  /** Normalized vertical offset relative to shared floor [-0.30..0.12] */
+  y: number;
+  /** Depth scale (smaller = further back, larger = foreground hero) [0.65..1.18] */
+  zScale: number;
+  /** Tilt roll in degrees */
+  rotateDeg: number;
+  /** Horizontal cylinder yaw turn */
+  yawDeg: number;
+}
+
 export const VESSEL_COLOR_SWATCHES: { name: string; hex: string; tone: BottleTone }[] = [
   { name: 'Warm Mineral Stone', hex: '#D5CDC0', tone: 'cream' },
   { name: 'Mineral Pistachio Sage', hex: '#9EB096', tone: 'sage' },
@@ -90,6 +118,12 @@ export const EXPORT_DIMENSIONS: Record<
   ExportResolution,
   { width: number; height: number; label: string; shortLabel: string }
 > = {
+  '6k': {
+    width: 3584,
+    height: 4800,
+    label: '6K Master (3584 × 4800)',
+    shortLabel: '6K · 3584×4800',
+  },
   '4k': {
     width: 2868,
     height: 3840,
@@ -104,6 +138,15 @@ export const EXPORT_DIMENSIONS: Record<
   },
 };
 
+export const GROUP_EXPORT_DIMENSIONS: Record<
+  ExportResolution,
+  { width: number; height: number; label: string }
+> = {
+  '6k': { width: 4608, height: 2880, label: '6K Wide (4608 × 2880)' },
+  '4k': { width: 3840, height: 2400, label: '4K Wide (3840 × 2400)' },
+  '2k': { width: 2560, height: 1600, label: '2K Wide (2560 × 1600)' },
+};
+
 export interface BrandConfig {
   /** Whether branding overlay is visible */
   enabled: boolean;
@@ -113,6 +156,10 @@ export interface BrandConfig {
   bottomOffsetRatio: number;
   /** Ink finish style for logo + product title/subtitle */
   inkMode: InkMode;
+  /** Editorial label layout architecture */
+  labelLayout: LabelLayout;
+  /** Metallic foil, deboss, or silkscreen finish on main brand mark & title */
+  brandFinish: BrandFinish;
   /** Direct silkscreen on bottle vs. subtle matte paper label backing */
   surfaceMode: SurfaceMode;
   /** Ink opacity (0.5 - 1.0) */
@@ -133,6 +180,8 @@ export interface BrandConfig {
   vesselMaterial: VesselMaterial;
   /** Closure / top material mode */
   closureMaterial: ClosureMaterialMode;
+  /** Split metallic neck collar ring accent */
+  collarAccent: CollarAccent;
   /** Shoulder geometry silhouette */
   shoulderStyle: ShoulderStyle;
   /** Parametric cylinder body height in mm (shared identically across all bottles) */
@@ -155,6 +204,10 @@ export interface BrandConfig {
   studioCustomBgHex: string;
   /** Studio lighting / architectural gobo effect */
   studioEffect: StudioEffectPreset;
+  /** Architectural podium surface material */
+  podiumMaterial: PodiumMaterial;
+  /** Shallow wet/gloss mirror floor reflection strength (0 - 0.5) */
+  floorReflectivity: number;
   /** Bottle cast / floor shadow style */
   studioShadowStyle: BottleShadowStyle;
   /** Studio shadow intensity (0 - 1.4) */
@@ -166,9 +219,9 @@ export interface BrandConfig {
 }
 
 export interface BottleAdjustment {
-  offsetX: number; // normalized shift relative to cylinder width (-0.2 .. +0.2)
-  offsetY: number; // normalized shift relative to label height (-0.2 .. +0.2)
-  scaleMultiplier: number; // multiplier around 1.0 (0.6 .. 1.5)
+  offsetX: number;
+  offsetY: number;
+  scaleMultiplier: number;
 }
 
 export interface NormalizedRect {
@@ -181,18 +234,14 @@ export interface NormalizedRect {
 export interface TextAnchor {
   centerX: number;
   topY: number;
-  /** Font size as fraction of image WIDTH (use `cqi` in CSS, `* width` in Canvas) */
   fontSizeW: number;
-  /** Max allowed text block width as fraction of image WIDTH */
   maxWidthW: number;
 }
 
 export interface VerticalMarkAnchor {
   centerX: number;
   centerY: number;
-  /** Font size as fraction of image WIDTH */
   fontSizeW: number;
-  /** Available vertical span as fraction of image HEIGHT */
   spanHeightH: number;
 }
 
@@ -208,11 +257,119 @@ export interface PlacementMetrics {
   resolvedInkName: string;
 }
 
+export interface StudioLookPreset {
+  id: string;
+  name: string;
+  tagline: string;
+  patch: Partial<BrandConfig>;
+}
+
+export const STUDIO_LOOK_PRESETS: StudioLookPreset[] = [
+  {
+    id: 'clean-minimal',
+    name: 'Clean Minimal',
+    tagline: 'Neutral cyclorama · Matte Fiber',
+    patch: {
+      vesselMaterial: 'matte-fiber',
+      closureMaterial: 'match-vessel',
+      collarAccent: 'match',
+      labelLayout: 'minimal-center',
+      brandFinish: 'silkscreen',
+      patternMode: 'none',
+      studioBackdrop: 'minimal',
+      studioEffect: 'soft',
+      studioShadowStyle: 'editorial-cast',
+      floorReflectivity: 0,
+      transform: DEFAULT_TRANSFORM,
+    },
+  },
+  {
+    id: 'sunlit-limestone',
+    name: 'Sunlit Limestone',
+    tagline: 'Travertine plinth · Window slash · Brass collar',
+    patch: {
+      vesselMaterial: 'satin-ceramic',
+      closureMaterial: 'match-vessel',
+      collarAccent: 'brass',
+      labelLayout: 'apothecary-band',
+      brandFinish: 'brass-foil',
+      patternMode: 'none',
+      studioBackdrop: 'limestone',
+      studioEffect: 'sunlight-slash',
+      podiumMaterial: 'travertine',
+      studioShadowStyle: 'long-sun',
+      studioLightAngleDeg: 36,
+      floorReflectivity: 0,
+      transform: DEFAULT_TRANSFORM,
+    },
+  },
+  {
+    id: 'botanical-olive',
+    name: 'Botanical Olive',
+    tagline: 'Leaf gobo shadow · Side spine · Dew drops',
+    patch: {
+      vesselMaterial: 'matte-fiber',
+      closureMaterial: 'match-vessel',
+      collarAccent: 'obsidian',
+      labelLayout: 'side-spine',
+      brandFinish: 'silkscreen',
+      patternMode: 'dew',
+      patternOpacity: 0.34,
+      studioBackdrop: 'botanical-olive',
+      studioEffect: 'botanical-shadow',
+      studioShadowStyle: 'editorial-cast',
+      floorReflectivity: 0.08,
+      transform: DEFAULT_TRANSFORM,
+    },
+  },
+  {
+    id: 'obsidian-aluminum',
+    name: 'Obsidian Metal',
+    tagline: 'Brushed metal · Silver foil · Dark basalt',
+    patch: {
+      vesselMaterial: 'brushed-aluminum',
+      closureMaterial: 'brushed-metal',
+      collarAccent: 'chrome',
+      labelLayout: 'side-spine',
+      brandFinish: 'silver-foil',
+      patternMode: 'fluted',
+      patternOpacity: 0.24,
+      studioBackdrop: 'obsidian',
+      studioEffect: 'podium',
+      podiumMaterial: 'basalt',
+      studioShadowStyle: 'editorial-cast',
+      floorReflectivity: 0.26,
+      transform: DEFAULT_TRANSFORM,
+    },
+  },
+  {
+    id: 'frosted-glass-dew',
+    name: 'Glass Atelier',
+    tagline: 'Architectural glass · Dip tube · Mirror floor',
+    patch: {
+      vesselMaterial: 'architectural-glass',
+      closureMaterial: 'satin-obsidian',
+      collarAccent: 'chrome',
+      labelLayout: 'minimal-center',
+      brandFinish: 'silkscreen',
+      patternMode: 'dew',
+      patternOpacity: 0.32,
+      studioBackdrop: 'slate-plinth',
+      studioEffect: 'soft',
+      studioShadowStyle: 'floating-drop',
+      floorReflectivity: 0.32,
+      transform: DEFAULT_TRANSFORM,
+    },
+  },
+];
+
 export const DEFAULT_BRAND_CONFIG: BrandConfig = {
   enabled: true,
   logoWidthRatio: 0.40,
   bottomOffsetRatio: 0.045,
   inkMode: 'adaptive',
+  labelLayout: 'minimal-center',
+  brandFinish: 'silkscreen',
   surfaceMode: 'direct-print',
   inkOpacity: 0.94,
   logoAspectRatio: 2880 / 1728,
@@ -223,6 +380,7 @@ export const DEFAULT_BRAND_CONFIG: BrandConfig = {
   reusableIntensity: 0.72,
   vesselMaterial: 'matte-fiber',
   closureMaterial: 'match-vessel',
+  collarAccent: 'match',
   shoulderStyle: 'tapered',
   heightMm: 210,
   widthMm: 68,
@@ -234,6 +392,8 @@ export const DEFAULT_BRAND_CONFIG: BrandConfig = {
   studioBackdrop: 'minimal',
   studioCustomBgHex: '#E5DDD0',
   studioEffect: 'soft',
+  podiumMaterial: 'travertine',
+  floorReflectivity: 0,
   studioShadowStyle: 'editorial-cast',
   studioShadowIntensity: 0.8,
   studioLightAngleDeg: 32,
@@ -269,10 +429,6 @@ export function normalizeHex(hex: string): string {
   return '#D5CDC0';
 }
 
-/**
- * Infers adaptive bottle tone ('cream' | 'sage' | 'forest') from any custom hex color
- * using WCAG relative luminance so text & REUSABLE BOTTLE relief remain crisp.
- */
 export function inferBottleTone(hex: string): BottleTone {
   const normalized = normalizeHex(hex).slice(1);
   const num = parseInt(normalized, 16);
@@ -348,20 +504,14 @@ export function createCustomBottle(
   };
 }
 
-/**
- * Computes identical normalized cylinder bounds for ALL bottles based on
- * user-controlled vessel height (mm) and width/diameter (mm).
- * Preserves top headroom for triggers/pumps and pins all bases to a shared floor line.
- */
 export function computeParametricBounds(heightMm: number, widthMm: number): CylinderBounds {
   const clampedH = clamp(heightMm, 150, 260);
   const clampedW = clamp(widthMm, 50, 92);
 
   const baseY = 0.89;
-  const bodyHeightNorm = 0.34 + ((clampedH - 150) / (260 - 150)) * 0.24; // 0.34 .. 0.58
+  const bodyHeightNorm = 0.34 + ((clampedH - 150) / (260 - 150)) * 0.24;
   const shoulderY = clamp(baseY - bodyHeightNorm, 0.28, 0.56);
-
-  const bodyWidth = clamp(0.18 + ((clampedW - 50) / (92 - 50)) * 0.16, 0.18, 0.34); // 0.18 .. 0.34
+  const bodyWidth = clamp(0.18 + ((clampedW - 50) / (92 - 50)) * 0.16, 0.18, 0.34);
 
   return {
     centerX: 0.5,
@@ -399,12 +549,70 @@ export function resolveInkStyle(
   }
 }
 
+export interface CylinderWarpSlice {
+  srcNormX: number;
+  srcNormW: number;
+  destX: number;
+  destW: number;
+  /** Vertical subtle smile/perspective curve drop (in cylinder radius units) */
+  verticalArcY: number;
+  /** Specular shading brightness multiplier across cylinder angle */
+  lightFactor: number;
+  visible: boolean;
+}
+
 /**
- * Computes exact normalized [0..1] coordinates in vessel-local space for:
- * - The parametric cylinder bounds (uniform across all bottles)
- * - The cylindrical label zone
- * - The bottom-center lockup (rill logo + Product Title + Product Subtitle)
- * - The vertical REUSABLE BOTTLE mark centered in the upper-middle cylinder body
+ * Maps a flat brand texture horizontally across the curved front hemisphere of a cylinder,
+ * applying cos(theta) foreshortening, yaw turn offset, and subtle perspective arc.
+ */
+export function computeCylinderWarpSlices(
+  cx: number,
+  radiusPx: number,
+  arcHalfAngleRad: number,
+  yawDeg: number,
+  pitchDeg: number,
+  sliceCount = 48
+): CylinderWarpSlice[] {
+  const yawRad = (clamp(yawDeg, -45, 45) * Math.PI) / 180;
+  const pitchRad = (clamp(pitchDeg, -25, 25) * Math.PI) / 180;
+  const slices: CylinderWarpSlice[] = [];
+  const dSrc = 1 / sliceCount;
+
+  for (let i = 0; i < sliceCount; i++) {
+    const t0 = -1 + (2 * i) / sliceCount;
+    const t1 = -1 + (2 * (i + 1)) / sliceCount;
+    const a0 = t0 * arcHalfAngleRad + yawRad;
+    const a1 = t1 * arcHalfAngleRad + yawRad;
+    const aMid = (a0 + a1) * 0.5;
+
+    const visible = Math.abs(aMid) < Math.PI * 0.48;
+    const x0 = cx + Math.sin(clamp(a0, -Math.PI * 0.49, Math.PI * 0.49)) * radiusPx;
+    const x1 = cx + Math.sin(clamp(a1, -Math.PI * 0.49, Math.PI * 0.49)) * radiusPx;
+    const destW = Math.max(0.5, x1 - x0);
+    const cosMid = Math.max(0, Math.cos(aMid));
+
+    // Gentle cylindrical vertical perspective arc when camera is tilted (pitch)
+    const verticalArcY = Math.sin(pitchRad) * cosMid * radiusPx * 0.1;
+    // Slight edge dimming toward grazing angle + front-left softbox sheen
+    const specBoost = Math.exp(-Math.pow((aMid + 0.35) / 0.32, 2)) * 0.16;
+    const lightFactor = clamp(0.66 + 0.34 * cosMid + specBoost, 0.45, 1.15);
+
+    slices.push({
+      srcNormX: i * dSrc,
+      srcNormW: dSrc,
+      destX: x0,
+      destW,
+      verticalArcY,
+      lightFactor,
+      visible,
+    });
+  }
+
+  return slices;
+}
+
+/**
+ * Computes normalized [0..1] placement coordinates for bottle branding.
  */
 export function computePlacementMetrics(
   _legacyBounds: CylinderBounds,
@@ -463,7 +671,6 @@ export function computePlacementMetrics(
   const titleTopY = logoY + logoHeight + logoToTitleGap;
   const subtitleTopY = titleTopY + titleHeightH + titleToSubGap;
 
-  // Upper-middle space above the bottom-center lockup for vertical REUSABLE BOTTLE mark
   const upperZoneTop = labelTop + labelHeight * 0.08;
   const upperZoneBottom = Math.max(upperZoneTop + 0.08, logoY - labelHeight * 0.08);
   const reusableCenterY = (upperZoneTop + upperZoneBottom) / 2;
@@ -503,6 +710,96 @@ export function computePlacementMetrics(
     resolvedInkHex: hex,
     resolvedInkName: name,
   };
+}
+
+/**
+ * Generates clean staggered multi-bottle choreography for the Group Scene Composer.
+ */
+export function buildGroupPlacements(
+  bottles: BottleVariant[],
+  composition: GroupCompositionId
+): GroupBottlePlacement[] {
+  const count = Math.max(1, bottles.length);
+  const maxShow = Math.min(count, 8);
+
+  return bottles.map((bottle, idx) => {
+    const visible = idx < maxShow;
+    const t = maxShow > 1 ? idx / (maxShow - 1) : 0.5; // 0..1 across group
+
+    if (composition === 'hero-trio') {
+      // 3-bottle focal hero + subtle flanking secondary vessels
+      if (idx === 0) {
+        return { bottleId: bottle.id, visible: true, x: 0.5, y: 0.0, zScale: 1.04, rotateDeg: 0, yawDeg: 6 };
+      }
+      if (idx === 1) {
+        return { bottleId: bottle.id, visible: true, x: 0.30, y: -0.04, zScale: 0.96, rotateDeg: -13, yawDeg: 18 };
+      }
+      if (idx === 2) {
+        return { bottleId: bottle.id, visible: true, x: 0.70, y: -0.02, zScale: 0.98, rotateDeg: 11, yawDeg: -16 };
+      }
+      const side = idx % 2 === 0 ? 1 : -1;
+      const tier = Math.floor((idx - 1) / 2);
+      return {
+        bottleId: bottle.id,
+        visible: idx < 5,
+        x: clamp(0.5 + side * (0.28 + tier * 0.11), 0.14, 0.86),
+        y: 0.01,
+        zScale: 0.84,
+        rotateDeg: side * 4,
+        yawDeg: -side * 12,
+      };
+    }
+
+    if (composition === 'elevated-cascade') {
+      const x = 0.16 + t * 0.68;
+      const y = (t - 0.5) * -0.09;
+      const zScale = 0.84 + t * 0.18;
+      return {
+        bottleId: bottle.id,
+        visible,
+        x,
+        y,
+        zScale,
+        rotateDeg: 0,
+        yawDeg: (0.5 - t) * 24,
+      };
+    }
+
+    if (composition === 'dynamic-float') {
+      const x = 0.18 + t * 0.64;
+      const wave = idx % 2 === 0 ? -1 : 1;
+      const y = -0.08 + wave * 0.035;
+      return {
+        bottleId: bottle.id,
+        visible: idx < 5,
+        x,
+        y,
+        zScale: idx % 2 === 0 ? 1.0 : 0.90,
+        rotateDeg: wave * 14,
+        yawDeg: -wave * 18,
+      };
+    }
+
+    // 'editorial-lineup': natural depth-staggered ensemble standing on shared floor/plinth
+    const x = maxShow === 1 ? 0.5 : 0.15 + t * 0.70;
+    const depthWave = idx % 2 === 0 ? 0.98 : 0.91;
+    const y = idx % 2 === 0 ? 0.01 : -0.012;
+    return {
+      bottleId: bottle.id,
+      visible,
+      x,
+      y,
+      zScale: depthWave,
+      rotateDeg: 0,
+      yawDeg: (0.5 - t) * 16,
+    };
+  });
+}
+
+export function sortPlacementsByDepth(
+  placements: GroupBottlePlacement[]
+): GroupBottlePlacement[] {
+  return [...placements].sort((a, b) => a.zScale - b.zScale);
 }
 
 export function computeLineupScaleFactor(): number {

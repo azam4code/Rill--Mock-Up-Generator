@@ -1,5 +1,4 @@
-import React, { useState } from 'react';
-import { Download, SlidersHorizontal } from 'lucide-react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   BOTTLE_VARIANTS,
   DEFAULT_LOGO_ASPECT_RATIO,
@@ -8,27 +7,35 @@ import {
   type BottleVariant,
   type ClosureType,
 } from './data/bottles';
+import { HERO_SCENE_PRESETS, type HeroScenePreset } from './data/heroScenes';
 import {
-  computePlacementMetrics,
+  buildGroupPlacements,
   createCustomBottle,
   DEFAULT_ADJUSTMENT,
   DEFAULT_BRAND_CONFIG,
-  EXPORT_DIMENSIONS,
   type BottleAdjustment,
+  type BottleOverride,
   type BrandConfig,
   type CustomBottleInput,
+  type GroupBottlePlacement,
+  type GroupCompositionId,
 } from './utils/mockupGeometry';
 import {
+  DEFAULT_HERO_STAGE_CONFIG,
+  type HeroStageConfig,
+} from './utils/heroSocialMath';
+import {
   loadImage,
+  renderGroupSceneBlob,
+  renderHeroSceneBlob,
   renderMockupBlob,
   triggerBlobDownload,
   type ExportRenderOptions,
 } from './utils/canvasExporter';
-import { Header, type ActiveSection } from './components/Header';
-import { ControlBar, type GalleryLayout } from './components/ControlBar';
-import { BottleStage } from './components/BottleStage';
-import { BottleInspector } from './components/BottleInspector';
-import { PromptsAndSpecs } from './components/PromptsAndSpecs';
+import { Header, type GalleryLayout } from './components/Header';
+import { LeftSidebar, type LeftSidebarTab } from './components/LeftSidebar';
+import { CenterStagePane } from './components/CenterStagePane';
+import { RightSidebar } from './components/RightSidebar';
 import { AddBottleModal } from './components/AddBottleModal';
 
 export default function App() {
@@ -40,17 +47,42 @@ export default function App() {
   const [studioBgSrc, setStudioBgSrc] = useState<string | null>(null);
   const [activeGlobalHex, setActiveGlobalHex] = useState<string | null>(null);
   const [isAddBottleOpen, setIsAddBottleOpen] = useState(false);
-  const [layout, setLayout] = useState<GalleryLayout>('grid');
+  const [layout, setLayout] = useState<GalleryLayout>('focus');
+  const [leftTab, setLeftTab] = useState<LeftSidebarTab>('vessel');
   const [showGuides, setShowGuides] = useState(false);
   const [selectedBottleId, setSelectedBottleId] = useState<string>(BOTTLE_VARIANTS[0].id);
   const [adjustments, setAdjustments] = useState<Record<string, BottleAdjustment>>({});
+  const [bottleOverrides, setBottleOverrides] = useState<Record<string, BottleOverride>>({});
+  const [groupComposition, setGroupComposition] = useState<GroupCompositionId>('editorial-lineup');
+  const [groupPlacements, setGroupPlacements] = useState<GroupBottlePlacement[]>(() =>
+    buildGroupPlacements(BOTTLE_VARIANTS, 'editorial-lineup')
+  );
+  const [isExportingGroup, setIsExportingGroup] = useState(false);
+  const [heroConfig, setHeroConfig] = useState<HeroStageConfig>(DEFAULT_HERO_STAGE_CONFIG);
+  const [customHeroBgSrc, setCustomHeroBgSrc] = useState<string | null>(null);
+  const [replaceBrushActive, setReplaceBrushActive] = useState(false);
+  const [brushSizePx, setBrushSizePx] = useState(38);
+  const [heroUndoDepth, setHeroUndoDepth] = useState(0);
+  const [resetPlateSignal, setResetPlateSignal] = useState(0);
+  const [undoPlateSignal, setUndoPlateSignal] = useState(0);
+  const heroWorkingCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isExportingHero, setIsExportingHero] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<{ current: number; total: number } | null>(
     null
   );
-  const [activeSection, setActiveSection] = useState<ActiveSection>('lineup');
 
   const selectedBottle = bottles.find((b) => b.id === selectedBottleId) ?? bottles[0];
+
+  const handleChangeLayout = (nextLayout: GalleryLayout) => {
+    setLayout(nextLayout);
+    if (nextLayout === 'hero' || nextLayout === 'group') {
+      setLeftTab('scene');
+    }
+    if (nextLayout !== 'hero') {
+      setReplaceBrushActive(false);
+    }
+  };
 
   const handlePatchConfig = (patch: Partial<BrandConfig>) => {
     setConfig((prev) => ({ ...prev, ...patch }));
@@ -107,6 +139,12 @@ export default function App() {
     setStudioBgSrc(null);
     setActiveGlobalHex(null);
     setAdjustments({});
+    setBottleOverrides({});
+    setGroupComposition('editorial-lineup');
+    setGroupPlacements(buildGroupPlacements(BOTTLE_VARIANTS, 'editorial-lineup'));
+    setHeroConfig(DEFAULT_HERO_STAGE_CONFIG);
+    setCustomHeroBgSrc(null);
+    setReplaceBrushActive(false);
     setShowGuides(false);
     setSelectedBottleId(BOTTLE_VARIANTS[0].id);
   };
@@ -165,7 +203,9 @@ export default function App() {
 
   const handleAddBottle = (input: CustomBottleInput) => {
     const newBottle = createCustomBottle(input, bottles);
-    setBottles((prev) => [...prev, newBottle]);
+    const nextBottles = [...bottles, newBottle];
+    setBottles(nextBottles);
+    setGroupPlacements(buildGroupPlacements(nextBottles, groupComposition));
     setSelectedBottleId(newBottle.id);
     setActiveGlobalHex(null);
   };
@@ -184,19 +224,20 @@ export default function App() {
       },
       bottles
     );
-    setBottles((prev) => [...prev, copy]);
+    const nextBottles = [...bottles, copy];
+    setBottles(nextBottles);
+    setGroupPlacements(buildGroupPlacements(nextBottles, groupComposition));
     setSelectedBottleId(copy.id);
   };
 
   const handleRemoveBottle = (bottleId: string) => {
     if (bottles.length <= 1) return;
-    setBottles((prev) => {
-      const next = prev.filter((b) => b.id !== bottleId);
-      if (selectedBottleId === bottleId && next[0]) {
-        setSelectedBottleId(next[0].id);
-      }
-      return next;
-    });
+    const nextBottles = bottles.filter((b) => b.id !== bottleId);
+    setBottles(nextBottles);
+    setGroupPlacements(buildGroupPlacements(nextBottles, groupComposition));
+    if (selectedBottleId === bottleId && nextBottles[0]) {
+      setSelectedBottleId(nextBottles[0].id);
+    }
   };
 
   const handleChangeAdjustment = (bottleId: string, patch: Partial<BottleAdjustment>) => {
@@ -225,6 +266,165 @@ export default function App() {
     setAdjustments(next);
   };
 
+  const handleChangeOverride = (bottleId: string, patch: Partial<BottleOverride>) => {
+    setBottleOverrides((prev) => ({
+      ...prev,
+      [bottleId]: {
+        ...(prev[bottleId] ?? {}),
+        ...patch,
+      },
+    }));
+  };
+
+  const handleResetOverride = (bottleId: string) => {
+    setBottleOverrides((prev) => {
+      const next = { ...prev };
+      delete next[bottleId];
+      return next;
+    });
+  };
+
+  const handleSelectComposition = (comp: GroupCompositionId) => {
+    setGroupComposition(comp);
+    setGroupPlacements(buildGroupPlacements(bottles, comp));
+  };
+
+  const handleUpdatePlacement = (bottleId: string, patch: Partial<GroupBottlePlacement>) => {
+    setGroupPlacements((prev) =>
+      prev.map((item) => (item.bottleId === bottleId ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleResetComposition = () => {
+    setGroupPlacements(buildGroupPlacements(bottles, groupComposition));
+  };
+
+  const handleDownloadGroup = async (transparentBg = false) => {
+    setIsExportingGroup(true);
+    try {
+      const blob = await renderGroupSceneBlob(
+        bottles,
+        groupPlacements,
+        logoSrc,
+        config,
+        adjustments,
+        bottleOverrides,
+        {
+          resolution: config.exportResolution,
+          background: transparentBg ? 'transparent' : config.exportBackground,
+          patternSrc,
+          studioBgSrc,
+        }
+      );
+      const bgPart =
+        transparentBg || config.exportBackground === 'transparent' ? '-transparent' : '';
+      triggerBlobDownload(
+        blob,
+        `rill-group-${groupComposition}-${config.exportResolution}${bgPart}.png`
+      );
+    } finally {
+      setIsExportingGroup(false);
+    }
+  };
+
+  const activeHeroSceneUrl =
+    heroConfig.sceneId === 'custom' && customHeroBgSrc
+      ? customHeroBgSrc
+      : (HERO_SCENE_PRESETS.find((s) => s.id === heroConfig.sceneId)?.imageUrl ??
+        HERO_SCENE_PRESETS[0].imageUrl);
+
+  const handlePatchHeroConfig = useCallback((patch: Partial<HeroStageConfig>) => {
+    setHeroConfig((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleSelectHeroScenePreset = (preset: HeroScenePreset) => {
+    setReplaceBrushActive(false);
+    setHeroConfig((prev) => ({
+      ...prev,
+      sceneId: preset.id,
+      floorY: preset.defaultFloorY,
+      anchorX: preset.defaultAnchorX,
+      bottleScale: preset.defaultScale,
+      lightAngleDeg: preset.defaultLightAngleDeg,
+      sceneWarmth: preset.defaultWarmth,
+      shadowIntensity: preset.defaultShadowIntensity,
+      floorReflectivity: preset.defaultReflectivity,
+      heroOverlayTheme: preset.defaultOverlayTheme,
+      bgZoom: 1,
+      bgPanX: 0,
+      bgPanY: 0,
+    }));
+  };
+
+  const handleUploadHeroReferencePhoto = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      setCustomHeroBgSrc(reader.result);
+      setHeroConfig((prev) => ({
+        ...prev,
+        sceneId: 'custom',
+        bgZoom: 1,
+        bgPanX: 0,
+        bgPanY: 0,
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetHeroView = () => {
+    const preset = HERO_SCENE_PRESETS.find((s) => s.id === heroConfig.sceneId);
+    setHeroConfig((prev) => ({
+      ...DEFAULT_HERO_STAGE_CONFIG,
+      aspectRatio: prev.aspectRatio,
+      sceneId: prev.sceneId,
+      floorY: preset?.defaultFloorY ?? DEFAULT_HERO_STAGE_CONFIG.floorY,
+      anchorX: preset?.defaultAnchorX ?? DEFAULT_HERO_STAGE_CONFIG.anchorX,
+      bottleScale: preset?.defaultScale ?? DEFAULT_HERO_STAGE_CONFIG.bottleScale,
+      lightAngleDeg: preset?.defaultLightAngleDeg ?? DEFAULT_HERO_STAGE_CONFIG.lightAngleDeg,
+      sceneWarmth: preset?.defaultWarmth ?? DEFAULT_HERO_STAGE_CONFIG.sceneWarmth,
+      shadowIntensity: preset?.defaultShadowIntensity ?? DEFAULT_HERO_STAGE_CONFIG.shadowIntensity,
+      floorReflectivity:
+        preset?.defaultReflectivity ?? DEFAULT_HERO_STAGE_CONFIG.floorReflectivity,
+      heroOverlayTheme:
+        preset?.defaultOverlayTheme ?? DEFAULT_HERO_STAGE_CONFIG.heroOverlayTheme,
+    }));
+  };
+
+  const handleHeroWorkingCanvasReady = useCallback((canvas: HTMLCanvasElement | null) => {
+    heroWorkingCanvasRef.current = canvas;
+  }, []);
+
+  const handleExportHero = async (transparentBottlesOnly = false) => {
+    setIsExportingHero(true);
+    try {
+      const blob = await renderHeroSceneBlob(
+        bottles,
+        selectedBottle.id,
+        logoSrc,
+        config,
+        heroConfig,
+        adjustments,
+        bottleOverrides,
+        {
+          resolution: config.exportResolution,
+          transparent: transparentBottlesOnly,
+          patternSrc,
+          bgSource: heroWorkingCanvasRef.current,
+          bgSrcUrl: activeHeroSceneUrl,
+        }
+      );
+      const ratioSlug = heroConfig.aspectRatio.replace(':', 'x');
+      const transSlug = transparentBottlesOnly ? '-bottles-transparent' : '';
+      triggerBlobDownload(
+        blob,
+        `rill-hero-${heroConfig.sceneId}-${ratioSlug}-${config.exportResolution}${transSlug}.png`
+      );
+    } finally {
+      setIsExportingHero(false);
+    }
+  };
+
   const buildExportFilename = (
     bottle: BottleVariant,
     options?: ExportRenderOptions
@@ -248,6 +448,7 @@ export default function App() {
           ...options,
           patternSrc,
           studioBgSrc,
+          override: options?.override ?? bottleOverrides[bottle.id],
         }
       );
       triggerBlobDownload(blob, buildExportFilename(bottle, options));
@@ -271,6 +472,7 @@ export default function App() {
           {
             patternSrc,
             studioBgSrc,
+            override: bottleOverrides[bottle.id],
           }
         );
         triggerBlobDownload(blob, buildExportFilename(bottle));
@@ -281,26 +483,6 @@ export default function App() {
     }
   };
 
-  const handleNavigate = (section: ActiveSection) => {
-    setActiveSection(section);
-    const target = document.getElementById(section);
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
-
-  const handleSelectForInspector = (bottleId: string) => {
-    setSelectedBottleId(bottleId);
-    handleNavigate('inspector');
-  };
-
-  const materialLabels: Record<BrandConfig['vesselMaterial'], string> = {
-    'matte-fiber': 'Matte Fiber',
-    'brushed-aluminum': 'Brushed Aluminum',
-    'architectural-glass': 'Architectural Glass',
-    'satin-ceramic': 'Satin Ceramic',
-  };
-
   const nextCode = String(
     bottles.reduce((max, b) => {
       const parsed = parseInt(b.code, 10);
@@ -309,63 +491,31 @@ export default function App() {
   ).padStart(2, '0');
 
   return (
-    <div className="min-h-screen bg-[#F6F5F1] text-[#171816]">
+    <div className="flex min-h-screen flex-col bg-[#F6F5F1] text-[#171816] lg:h-screen lg:overflow-hidden">
       <Header
         bottleCount={bottles.length}
-        activeSection={activeSection}
-        onNavigate={handleNavigate}
+        layout={layout}
+        onChangeLayout={handleChangeLayout}
+        onOpenAddBottle={() => setIsAddBottleOpen(true)}
+        onResetAll={handleResetAll}
         onExportAll={handleExportAll}
         exportProgress={exportProgress}
+        exportResolution={config.exportResolution}
       />
 
-      <main className="mx-auto max-w-[1360px] px-6 py-8 sm:py-10">
-        {/* Compact Studio Hero Summary */}
-        <section id="lineup" className="scroll-mt-20 space-y-6">
-          <div className="flex flex-col gap-6 border-b border-[#E2DFD6] pb-6 lg:flex-row lg:items-end lg:justify-between">
-            <div className="max-w-2xl">
-              <p className="text-xs font-medium tracking-wide text-[#5C5E58]">
-                Parametric Studio Vessels · {bottles.length} Active Vessels
-              </p>
-              <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[#171816] sm:text-4xl [text-wrap:balance]">
-                Unified vessel mockups for the rill collection
-              </h1>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#5C5E58] sm:text-[15px]">
-                Apply unified tones or custom hex finishes, add custom bottles, wrap subtle surface
-                patterns, and art-direct studio lighting, shadows, and 3D angles across all{' '}
-                {bottles.length} bottles.
-              </p>
-            </div>
-
-            {/* Active Spec Summary Card */}
-            <div className="flex items-center gap-4 rounded-xl border border-[#E2DFD6] bg-white px-4 py-3 shrink-0">
-              <div className="flex h-12 w-20 items-center justify-center rounded-lg bg-[#F5F4F0] p-2">
-                <img
-                  src={logoSrc}
-                  alt="Active brand logo mark"
-                  className="max-h-full max-w-full object-contain"
-                />
-              </div>
-              <div className="text-xs">
-                <p className="font-semibold text-[#171816]">
-                  {materialLabels[config.vesselMaterial]}
-                </p>
-                <p className="mt-0.5 text-[#666862] font-mono tabular-nums">
-                  {config.heightMm} × {config.widthMm} mm ·{' '}
-                  {EXPORT_DIMENSIONS[config.exportResolution].shortLabel} ·{' '}
-                  {config.exportBackground === 'transparent' ? 'Transparent' : 'Studio'}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <ControlBar
-            bottleCount={bottles.length}
+      {/* 3-Pane Studio Workbench: Left Settings | Always-Visible Center Stage | Right Colors & Export */}
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="order-2 flex lg:order-1 lg:h-full">
+          <LeftSidebar
+            layout={layout}
+            activeTab={leftTab}
+            onChangeTab={setLeftTab}
+            bottles={bottles}
             config={config}
             onChangeConfig={handlePatchConfig}
-            layout={layout}
-            onChangeLayout={setLayout}
             showGuides={showGuides}
             onToggleGuides={() => setShowGuides((g) => !g)}
+            logoSrc={logoSrc}
             isCustomLogo={isCustomLogo}
             onUploadLogo={handleUploadLogo}
             hasCustomPattern={patternSrc !== null}
@@ -375,164 +525,74 @@ export default function App() {
             activeGlobalHex={activeGlobalHex}
             onApplyColorToAll={handleApplyColorToAll}
             onResetVesselColors={handleResetVesselColors}
-            onOpenAddBottle={() => setIsAddBottleOpen(true)}
-            onResetAll={handleResetAll}
+            groupComposition={groupComposition}
+            groupPlacements={groupPlacements}
+            selectedBottleId={selectedBottle.id}
+            onSelectComposition={handleSelectComposition}
+            onSelectBottle={setSelectedBottleId}
+            onUpdatePlacement={handleUpdatePlacement}
+            onResetComposition={handleResetComposition}
+            heroConfig={heroConfig}
+            customHeroPhotoUrl={customHeroBgSrc}
+            replaceBrushActive={replaceBrushActive}
+            brushSizePx={brushSizePx}
+            heroUndoDepth={heroUndoDepth}
+            onPatchHeroConfig={handlePatchHeroConfig}
+            onSelectHeroScenePreset={handleSelectHeroScenePreset}
+            onSelectCustomHeroPhoto={() =>
+              setHeroConfig((prev) => ({ ...prev, sceneId: 'custom' }))
+            }
+            onUploadHeroReferencePhoto={handleUploadHeroReferencePhoto}
+            onToggleReplaceBrush={() => setReplaceBrushActive((v) => !v)}
+            onChangeBrushSize={setBrushSizePx}
+            onUndoBrush={() => setUndoPlateSignal((s) => s + 1)}
+            onRestoreOriginalPhoto={() => setResetPlateSignal((s) => s + 1)}
           />
+        </div>
 
-          {/* Bottle Mockup Showcase */}
-          {layout === 'grid' ? (
-            <div
-              className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
-              data-testid="mockup-grid"
-            >
-              {bottles.map((bottle) => {
-                const adj = adjustments[bottle.id] ?? DEFAULT_ADJUSTMENT;
-                const metrics = computePlacementMetrics(
-                  bottle.bounds,
-                  bottle.tone,
-                  config,
-                  adj,
-                  896 / 1200,
-                  config.transform?.yawDeg ?? 0
-                );
-                const isSelected = bottle.id === selectedBottle.id;
-                const isDownloading = downloadingId === bottle.id;
-
-                return (
-                  <article
-                    key={bottle.id}
-                    className={`group flex flex-col overflow-hidden rounded-xl border bg-white transition-all duration-150 ${
-                      isSelected
-                        ? 'border-[#1F3A28] ring-1 ring-[#1F3A28]/20'
-                        : 'border-[#E2DFD6] hover:border-[#C8C5BB]'
-                    }`}
-                  >
-                    <div className="relative">
-                      <BottleStage
-                        bottle={bottle}
-                        logoSrc={logoSrc}
-                        patternSrc={patternSrc}
-                        studioBgSrc={studioBgSrc}
-                        config={config}
-                        adjustment={adj}
-                        showGuides={showGuides}
-                      />
-                    </div>
-
-                    <div className="flex flex-1 flex-col justify-between gap-4 border-t border-[#ECEAE3] p-4 sm:p-5">
-                      <div>
-                        <div className="flex items-center justify-between gap-2 text-xs text-[#666862]">
-                          <span className="font-mono tabular-nums">
-                            {bottle.code} · {config.heightMm} × {config.widthMm} mm
-                          </span>
-                          <span>{metrics.resolvedInkName}</span>
-                        </div>
-                        <h2 className="mt-1 text-base font-semibold text-[#171816]">
-                          {bottle.productTitle} — {bottle.name}
-                        </h2>
-                        <p className="mt-0.5 text-xs text-[#5C5E58]">
-                          {bottle.productSubtitle} · {bottle.closureName}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectForInspector(bottle.id)}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#DFDCD3] bg-white px-3 py-2 text-xs font-medium text-[#171816] transition-colors hover:bg-[#F5F4F0] whitespace-nowrap"
-                        >
-                          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Inspect</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadSingle(bottle)}
-                          disabled={isDownloading}
-                          aria-label={`Download ${bottle.name} PNG`}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#171816] px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1F3A28] disabled:opacity-60 whitespace-nowrap"
-                        >
-                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{isDownloading ? 'Saving...' : 'Download PNG'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            /* Normalized Scale Lineup Strip (scales cleanly for 6 or more vessels) */
-            <div
-              className="overflow-x-auto rounded-xl border border-[#E2DFD6] bg-white p-4 sm:p-6"
-              data-testid="mockup-lineup"
-            >
-              <div className="relative grid auto-cols-[minmax(180px,1fr)] grid-flow-col gap-3">
-                {bottles.map((bottle) => {
-                  const adj = adjustments[bottle.id] ?? DEFAULT_ADJUSTMENT;
-                  const isSelected = bottle.id === selectedBottle.id;
-
-                  return (
-                    <div
-                      key={bottle.id}
-                      className={`flex flex-col overflow-hidden rounded-lg border transition-colors ${
-                        isSelected ? 'border-[#1F3A28]' : 'border-[#ECEAE3]'
-                      }`}
-                    >
-                      <BottleStage
-                        bottle={bottle}
-                        logoSrc={logoSrc}
-                        patternSrc={patternSrc}
-                        studioBgSrc={studioBgSrc}
-                        config={config}
-                        adjustment={adj}
-                        showGuides={showGuides}
-                        renderResolution={480}
-                      />
-                      <div className="flex flex-col gap-2 border-t border-[#ECEAE3] bg-white p-3">
-                        <p className="font-mono text-[11px] text-[#666862] tabular-nums">
-                          {bottle.code} · {bottle.productTitle}
-                        </p>
-                        <p className="truncate text-xs font-semibold text-[#171816]">
-                          {bottle.shortName}
-                        </p>
-                        <div className="flex items-center gap-1.5 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => handleSelectForInspector(bottle.id)}
-                            className="flex-1 rounded-md border border-[#DFDCD3] px-2 py-1.5 text-[11px] font-medium text-[#171816] hover:bg-[#F5F4F0]"
-                          >
-                            Inspect
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadSingle(bottle)}
-                            aria-label={`Download ${bottle.name} PNG`}
-                            className="rounded-md bg-[#171816] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#1F3A28]"
-                          >
-                            PNG
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Single-Bottle Inspector */}
-        <div className="mt-14">
-          <BottleInspector
+        <div className="order-1 flex min-w-0 flex-1 lg:order-2 lg:h-full">
+          <CenterStagePane
+            layout={layout}
+            onChangeLayout={handleChangeLayout}
             bottles={bottles}
-            bottle={selectedBottle}
+            selectedBottle={selectedBottle}
             onSelectBottle={setSelectedBottleId}
             logoSrc={logoSrc}
             patternSrc={patternSrc}
             studioBgSrc={studioBgSrc}
             config={config}
+            adjustments={adjustments}
+            overrides={bottleOverrides}
+            showGuides={showGuides}
+            onToggleGuides={() => setShowGuides((g) => !g)}
+            downloadingId={downloadingId}
+            onDownloadSingle={handleDownloadSingle}
+            groupPlacements={groupPlacements}
+            heroConfig={heroConfig}
+            activeHeroSceneUrl={activeHeroSceneUrl}
+            replaceBrushActive={replaceBrushActive}
+            brushSizePx={brushSizePx}
+            resetPlateSignal={resetPlateSignal}
+            undoPlateSignal={undoPlateSignal}
+            onHeroUndoDepthChange={setHeroUndoDepth}
+            onHeroWorkingCanvasReady={handleHeroWorkingCanvasReady}
+            onPatchHeroConfig={handlePatchHeroConfig}
+            onResetHeroView={handleResetHeroView}
+          />
+        </div>
+
+        <div className="order-3 flex lg:h-full">
+          <RightSidebar
+            layout={layout}
+            bottles={bottles}
+            bottle={selectedBottle}
+            onSelectBottle={setSelectedBottleId}
+            config={config}
             onChangeConfig={handlePatchConfig}
             adjustment={adjustments[selectedBottle.id] ?? DEFAULT_ADJUSTMENT}
+            override={bottleOverrides[selectedBottle.id]}
+            onChangeOverride={handleChangeOverride}
+            onResetOverride={handleResetOverride}
             onChangeAdjustment={handleChangeAdjustment}
             onResetAdjustment={handleResetAdjustment}
             onApplyToAll={handleApplyToAll}
@@ -540,22 +600,19 @@ export default function App() {
             onApplyColorToAll={handleApplyColorToAll}
             onDuplicateBottle={handleDuplicateBottle}
             onRemoveBottle={handleRemoveBottle}
-            showGuides={showGuides}
             onDownloadSingle={handleDownloadSingle}
-            isDownloading={downloadingId === selectedBottle.id}
+            isDownloadingSingle={downloadingId === selectedBottle.id}
+            groupPlacements={groupPlacements}
+            onUpdatePlacement={handleUpdatePlacement}
+            onDownloadGroup={handleDownloadGroup}
+            isExportingGroup={isExportingGroup}
+            heroConfig={heroConfig}
+            onPatchHeroConfig={handlePatchHeroConfig}
+            onExportHero={handleExportHero}
+            isExportingHero={isExportingHero}
           />
         </div>
-
-        {/* Placement Spec Table & Source Prompts */}
-        <div className="mt-14">
-          <PromptsAndSpecs
-            bottles={bottles}
-            config={config}
-            adjustments={adjustments}
-            onSelectForInspector={handleSelectForInspector}
-          />
-        </div>
-      </main>
+      </div>
 
       <AddBottleModal
         open={isAddBottleOpen}
@@ -563,18 +620,6 @@ export default function App() {
         onClose={() => setIsAddBottleOpen(false)}
         onAdd={handleAddBottle}
       />
-
-      <footer className="mt-16 border-t border-[#E2DFD6] bg-white">
-        <div className="mx-auto flex max-w-[1360px] flex-col gap-2 px-6 py-6 text-xs text-[#666862] sm:flex-row sm:items-center sm:justify-between">
-          <p>rill Packaging Mockup Studio — {bottles.length} Botanical Home Care Vessels</p>
-          <p className="font-mono tabular-nums">
-            {EXPORT_DIMENSIONS[config.exportResolution].width} ×{' '}
-            {EXPORT_DIMENSIONS[config.exportResolution].height} px (
-            {config.exportResolution.toUpperCase()}) ·{' '}
-            {config.exportBackground === 'transparent' ? 'Transparent PNG' : 'Studio Backdrop'}
-          </p>
-        </div>
-      </footer>
     </div>
   );
 }

@@ -1,14 +1,20 @@
 import type { BottleTone, BottleVariant, ClosureType, CylinderBounds } from '../data/bottles';
 import {
   clamp,
+  computeCylinderWarpSlices,
+  computeParametricBounds,
   computePlacementMetrics,
   DEFAULT_ADJUSTMENT,
   DEFAULT_TRANSFORM,
   type BottleAdjustment,
+  type BottleOverride,
   type BottlePatternMode,
   type BrandConfig,
+  type BrandFinish,
   type ClosureMaterialMode,
+  type CollarAccent,
   type PlacementMetrics,
+  type PodiumMaterial,
   type ReusableFinish,
   type ShoulderStyle,
   type StudioBackdropPreset,
@@ -26,6 +32,8 @@ let fiberPatternCanvas: HTMLCanvasElement | null = null;
 let brushedPatternCanvas: HTMLCanvasElement | null = null;
 let linenPatternCanvas: HTMLCanvasElement | null = null;
 let mineralFleckCanvas: HTMLCanvasElement | null = null;
+let oakGrainCanvas: HTMLCanvasElement | null = null;
+let travertineCanvas: HTMLCanvasElement | null = null;
 
 function hexToRgb(hex: string): Rgb {
   const clean = hex.replace('#', '');
@@ -89,7 +97,7 @@ function getFiberNoiseCanvas(): HTMLCanvasElement {
     };
     for (let i = 0; i < img.data.length; i += 4) {
       const v = rand() > 0.5 ? 246 : 20;
-      const a = Math.round(rand() * 13);
+      const a = Math.round(rand() * 14);
       img.data[i] = v;
       img.data[i + 1] = v;
       img.data[i + 2] = v;
@@ -115,7 +123,7 @@ function getBrushedMetalCanvas(): HTMLCanvasElement {
     };
     for (let y = 0; y < 256; y++) {
       const light = rand() > 0.48;
-      const alpha = (0.012 + rand() * 0.042).toFixed(3);
+      const alpha = (0.012 + rand() * 0.044).toFixed(3);
       ctx.fillStyle = light ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`;
       ctx.fillRect(0, y, 256, 1);
     }
@@ -192,10 +200,73 @@ function getMineralFleckCanvas(): HTMLCanvasElement {
   return c;
 }
 
+function getTravertineTextureCanvas(): HTMLCanvasElement {
+  if (travertineCanvas) return travertineCanvas;
+  const c = document.createElement('canvas');
+  c.width = 320;
+  c.height = 180;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    let seed = 313;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    // Subtle organic sediment bands & porous stone pits
+    for (let i = 0; i < 26; i++) {
+      const y = rand() * 180;
+      const h = 1.5 + rand() * 5;
+      ctx.fillStyle =
+        i % 2 === 0
+          ? `rgba(255, 250, 240, ${(0.08 + rand() * 0.14).toFixed(2)})`
+          : `rgba(110, 92, 68, ${(0.06 + rand() * 0.1).toFixed(2)})`;
+      ctx.fillRect(0, y, 320, h);
+    }
+    for (let i = 0; i < 140; i++) {
+      const x = rand() * 320;
+      const y = rand() * 180;
+      const w = 2 + rand() * 12;
+      const h = 0.8 + rand() * 2;
+      ctx.fillStyle = `rgba(88, 72, 54, ${(0.08 + rand() * 0.14).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w * 0.5, h * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  travertineCanvas = c;
+  return c;
+}
+
+function getOakGrainCanvas(): HTMLCanvasElement {
+  if (oakGrainCanvas) return oakGrainCanvas;
+  const c = document.createElement('canvas');
+  c.width = 320;
+  c.height = 180;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    let seed = 881;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (let y = 0; y < 180; y += 3) {
+      const alpha = (0.04 + rand() * 0.11).toFixed(3);
+      ctx.strokeStyle = rand() > 0.35 ? `rgba(74, 48, 24, ${alpha})` : `rgba(245, 224, 194, ${alpha})`;
+      ctx.lineWidth = 0.9 + rand() * 1.3;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(100, y + (rand() - 0.5) * 4, 220, y + (rand() - 0.5) * 4, 320, y);
+      ctx.stroke();
+    }
+  }
+  oakGrainCanvas = c;
+  return c;
+}
+
 export function buildTintedLogoCanvas(
   logoImg: HTMLImageElement,
   hex: string,
-  maxWidth = 960
+  maxWidth = 1400
 ): HTMLCanvasElement {
   const key = `${logoImg.src}::${hex}::${maxWidth}`;
   const cached = tintedLogoCache.get(key);
@@ -245,12 +316,9 @@ export function buildTintedLogoCanvas(
         continue;
       }
 
-      const nx = w > 1 ? x / (w - 1) : 0.5;
-      const sheenFactor = 0.94 + 0.08 * Math.sin(nx * Math.PI);
-
-      data[i] = Math.min(255, Math.round(target.r * sheenFactor));
-      data[i + 1] = Math.min(255, Math.round(target.g * sheenFactor));
-      data[i + 2] = Math.min(255, Math.round(target.b * sheenFactor));
+      data[i] = target.r;
+      data[i + 1] = target.g;
+      data[i + 2] = target.b;
       data[i + 3] = outAlpha;
     }
   }
@@ -262,22 +330,23 @@ export function buildTintedLogoCanvas(
 
 export async function getTintedLogoDataUrl(logoSrc: string, hex: string): Promise<string> {
   const img = await loadImage(logoSrc);
-  const canvas = buildTintedLogoCanvas(img, hex, 960);
+  const canvas = buildTintedLogoCanvas(img, hex, 1200);
   return canvas.toDataURL('image/png');
 }
 
-interface BackdropPalette {
+export interface BackdropPalette {
   wallTop: string;
   wallHorizon: string;
   floorNear: string;
   floorFront: string;
-  horizonSharpness: number; // 0 = cyclorama seamless, 1 = crisp architectural edge
+  horizonSharpness: number;
   plinthColor: string;
   plinthEdge: string;
+  bounceTint: string;
   isDark: boolean;
 }
 
-function resolveBackdropPalette(
+export function resolveBackdropPalette(
   preset: StudioBackdropPreset,
   customHex: string
 ): BackdropPalette {
@@ -291,17 +360,19 @@ function resolveBackdropPalette(
         horizonSharpness: 0.9,
         plinthColor: '#D6CCB9',
         plinthEdge: '#B8AA93',
+        bounceTint: '#DFD2BC',
         isDark: false,
       };
     case 'limestone':
       return {
-        wallTop: '#E2D8C8',
+        wallTop: '#E5DCCD',
         wallHorizon: '#D4C7B2',
-        floorNear: '#C7B8A0',
-        floorFront: '#D9CEBC',
-        horizonSharpness: 0.55,
+        floorNear: '#C5B69D',
+        floorFront: '#DBD0BE',
+        horizonSharpness: 0.58,
         plinthColor: '#D4C8B4',
         plinthEdge: '#B2A48D',
+        bounceTint: '#E6D6BC',
         isDark: false,
       };
     case 'slate-plinth':
@@ -313,6 +384,7 @@ function resolveBackdropPalette(
         horizonSharpness: 0.85,
         plinthColor: '#CBD0D6',
         plinthEdge: '#AEB4BC',
+        bounceTint: '#DCE4EE',
         isDark: false,
       };
     case 'botanical-olive':
@@ -324,17 +396,19 @@ function resolveBackdropPalette(
         horizonSharpness: 0.72,
         plinthColor: '#C5C7B8',
         plinthEdge: '#9EA391',
+        bounceTint: '#C8D3B8',
         isDark: false,
       };
     case 'obsidian':
       return {
-        wallTop: '#2D302E',
+        wallTop: '#2E312F',
         wallHorizon: '#1D1F1E',
-        floorNear: '#171918',
+        floorNear: '#161817',
         floorFront: '#222523',
-        horizonSharpness: 0.75,
-        plinthColor: '#292C2A',
+        horizonSharpness: 0.78,
+        plinthColor: '#2B2E2C',
         plinthEdge: '#151716',
+        bounceTint: '#8FA396',
         isDark: true,
       };
     case 'custom': {
@@ -348,6 +422,7 @@ function resolveBackdropPalette(
         horizonSharpness: 0.78,
         plinthColor: rgbStr(adjustLightness(base, -0.06)),
         plinthEdge: rgbStr(adjustLightness(base, -0.24)),
+        bounceTint: rgbStr(adjustLightness(base, 0.18)),
         isDark: lum < 0.32,
       };
     }
@@ -358,27 +433,161 @@ function resolveBackdropPalette(
         wallHorizon: '#EEEDE8',
         floorNear: '#EAE9E3',
         floorFront: '#F4F3EE',
-        horizonSharpness: 0.15,
+        horizonSharpness: 0.16,
         plinthColor: '#E8E5DC',
         plinthEdge: '#D2CEC3',
+        bounceTint: '#F4F1E8',
         isDark: false,
       };
   }
 }
 
-function drawStudioEffects(
+function drawArchitecturalPodium(
+  ctx: CanvasRenderingContext2D,
+  slabLeft: number,
+  slabW: number,
+  slabTopY: number,
+  slabTopDepth: number,
+  slabFrontH: number,
+  podiumMaterial: PodiumMaterial,
+  palette: BackdropPalette,
+  resScale: number
+): void {
+  const matStyle = (() => {
+    switch (podiumMaterial) {
+      case 'oak':
+        return {
+          deckTop: '#DFC7A7',
+          deckBot: '#C9AD87',
+          faceL: '#9B7B54',
+          faceMid: '#BD9B72',
+          faceR: '#8B6D49',
+          rim: 'rgba(255, 244, 224, 0.42)',
+        };
+      case 'basalt':
+        return {
+          deckTop: '#3C3F3E',
+          deckBot: '#292B2A',
+          faceL: '#1B1D1C',
+          faceMid: '#2D302E',
+          faceR: '#161817',
+          rim: 'rgba(220, 230, 225, 0.24)',
+        };
+      case 'concrete':
+        return {
+          deckTop: '#DEDFE0',
+          deckBot: '#C8CBCE',
+          faceL: '#A4A8AD',
+          faceMid: '#BFC3C7',
+          faceR: '#989CA1',
+          rim: 'rgba(255, 255, 255, 0.48)',
+        };
+      case 'travertine':
+      default:
+        return {
+          deckTop: palette.isDark ? '#4B453C' : '#E9DEC9',
+          deckBot: palette.isDark ? '#38332C' : '#D5C6AE',
+          faceL: palette.isDark ? '#2B2620' : '#B6A389',
+          faceMid: palette.isDark ? '#3E372F' : '#CEBEA4',
+          faceR: palette.isDark ? '#24201B' : '#A8957B',
+          rim: palette.isDark ? 'rgba(245, 232, 208, 0.2)' : 'rgba(255, 252, 244, 0.5)',
+        };
+    }
+  })();
+
+  ctx.save();
+
+  // Floor contact ambient occlusion under plinth
+  const plinthBotY = slabTopY + slabTopDepth * 0.55 + slabFrontH;
+  const underGrad = ctx.createLinearGradient(0, plinthBotY, 0, plinthBotY + slabFrontH * 0.9);
+  underGrad.addColorStop(0, 'rgba(12, 14, 12, 0.34)');
+  underGrad.addColorStop(0.5, 'rgba(12, 14, 12, 0.12)');
+  underGrad.addColorStop(1, 'rgba(12, 14, 12, 0)');
+  ctx.fillStyle = underGrad;
+  ctx.fillRect(slabLeft - slabW * 0.06, plinthBotY, slabW * 1.12, slabFrontH * 0.9);
+
+  // Perspective deck surface
+  const deckInset = Math.min(slabW * 0.1, slabTopDepth * 1.15);
+  const deckTopY = slabTopY - slabTopDepth * 0.45;
+  const deckBotY = slabTopY + slabTopDepth * 0.55;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(slabLeft + deckInset, deckTopY);
+  ctx.lineTo(slabLeft + slabW - deckInset, deckTopY);
+  ctx.lineTo(slabLeft + slabW, deckBotY);
+  ctx.lineTo(slabLeft, deckBotY);
+  ctx.closePath();
+  ctx.clip();
+
+  const deckGrad = ctx.createLinearGradient(0, deckTopY, 0, deckBotY);
+  deckGrad.addColorStop(0, matStyle.deckTop);
+  deckGrad.addColorStop(1, matStyle.deckBot);
+  ctx.fillStyle = deckGrad;
+  ctx.fillRect(slabLeft, deckTopY, slabW, deckBotY - deckTopY);
+
+  // Procedural material texture over top deck
+  const texCanvas =
+    podiumMaterial === 'oak'
+      ? getOakGrainCanvas()
+      : podiumMaterial === 'travertine'
+        ? getTravertineTextureCanvas()
+        : getFiberNoiseCanvas();
+  const pat = ctx.createPattern(texCanvas, 'repeat');
+  if (pat) {
+    if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
+      pat.setTransform(new DOMMatrix().scale(resScale * 1.1, resScale * 0.7));
+    }
+    ctx.globalAlpha = podiumMaterial === 'concrete' || podiumMaterial === 'basalt' ? 0.55 : 0.75;
+    ctx.fillStyle = pat;
+    ctx.fillRect(slabLeft, deckTopY, slabW, deckBotY - deckTopY);
+  }
+  ctx.restore();
+
+  // Crisp bevelled top chamfer highlight
+  ctx.fillStyle = matStyle.rim;
+  ctx.fillRect(slabLeft, deckBotY - 1.5 * resScale, slabW, 2 * resScale);
+
+  // Front vertical slab face
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(slabLeft, deckBotY, slabW, slabFrontH);
+  ctx.clip();
+
+  const faceGrad = ctx.createLinearGradient(slabLeft, 0, slabLeft + slabW, 0);
+  faceGrad.addColorStop(0, matStyle.faceL);
+  faceGrad.addColorStop(0.26, matStyle.faceMid);
+  faceGrad.addColorStop(0.74, matStyle.faceR);
+  faceGrad.addColorStop(1, matStyle.faceL);
+  ctx.fillStyle = faceGrad;
+  ctx.fillRect(slabLeft, deckBotY, slabW, slabFrontH);
+
+  if (pat) {
+    if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
+      pat.setTransform(new DOMMatrix().scale(resScale * 1.1, resScale * 0.9));
+    }
+    ctx.globalAlpha = podiumMaterial === 'concrete' || podiumMaterial === 'basalt' ? 0.48 : 0.7;
+    ctx.fillStyle = pat;
+    ctx.fillRect(slabLeft, deckBotY, slabW, slabFrontH);
+  }
+  ctx.restore();
+
+  ctx.restore();
+}
+
+export function drawStudioEffects(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  bounds: CylinderBounds,
+  horizonY: number,
+  floorAnchorX: number,
+  floorAnchorY: number,
+  podiumW: number,
+  podiumDepth: number,
   config: BrandConfig,
   palette: BackdropPalette,
   resScale: number
 ): void {
-  const cx = bounds.centerX * w;
-  const bw = bounds.bodyWidth * w;
-  const baseY = bounds.baseY * h;
-  const horizonY = (bounds.baseY - 0.045) * h;
   const lightRad = (clamp(config.studioLightAngleDeg, -75, 75) * Math.PI) / 180;
 
   if (config.studioEffect === 'soft') {
@@ -386,11 +595,11 @@ function drawStudioEffects(
       w * 0.28,
       h * 0.22,
       w * 0.05,
-      w * 0.45,
+      w * 0.48,
       h * 0.42,
       w * 0.95
     );
-    softGrad.addColorStop(0, palette.isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.45)');
+    softGrad.addColorStop(0, palette.isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.46)');
     softGrad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = softGrad;
     ctx.fillRect(0, 0, w, h);
@@ -399,16 +608,14 @@ function drawStudioEffects(
 
   if (config.studioEffect === 'sunlight-slash') {
     ctx.save();
-    // Ambient room shade outside the architectural sunlight window beam
-    ctx.fillStyle = palette.isDark ? 'rgba(0,0,0,0.28)' : 'rgba(34, 28, 20, 0.22)';
+    ctx.fillStyle = palette.isDark ? 'rgba(0,0,0,0.28)' : 'rgba(34, 28, 20, 0.20)';
     ctx.fillRect(0, 0, w, h);
 
-    // Warm angled architectural window light beam slicing across wall and floor
     const shiftX = Math.tan(lightRad) * h * 0.56;
     const beamGrad = ctx.createLinearGradient(0, 0, w, h);
     beamGrad.addColorStop(0, 'rgba(255, 251, 240, 0.72)');
     beamGrad.addColorStop(0.5, 'rgba(255, 247, 230, 0.48)');
-    beamGrad.addColorStop(1, 'rgba(255, 244, 224, 0.22)');
+    beamGrad.addColorStop(1, 'rgba(255, 244, 224, 0.20)');
 
     if (typeof ctx.filter === 'string') {
       ctx.filter = `blur(${Math.round(8 * resScale)}px)`;
@@ -422,7 +629,6 @@ function drawStudioEffects(
     ctx.closePath();
     ctx.fill();
 
-    // Secondary narrow architectural window mullion slash
     ctx.beginPath();
     ctx.moveTo(w * 0.70, 0);
     ctx.lineTo(w * 0.90, 0);
@@ -492,176 +698,182 @@ function drawStudioEffects(
   }
 
   if (config.studioEffect === 'podium') {
-    const slabW = Math.max(bw * 2.1, w * 0.56);
-    const slabTopY = baseY - bw * 0.015;
-    const slabTopDepth = bw * 0.16;
-    const slabFrontH = bw * 0.18;
-    const slabLeft = cx - slabW / 2;
-
-    ctx.save();
-    const underGrad = ctx.createLinearGradient(0, slabTopY + slabTopDepth + slabFrontH, 0, slabTopY + slabTopDepth + slabFrontH + bw * 0.14);
-    underGrad.addColorStop(0, 'rgba(14, 16, 14, 0.24)');
-    underGrad.addColorStop(1, 'rgba(14, 16, 14, 0)');
-    ctx.fillStyle = underGrad;
-    ctx.fillRect(slabLeft - bw * 0.12, slabTopY + slabTopDepth + slabFrontH, slabW + bw * 0.24, bw * 0.14);
-
-    const deckInset = bw * 0.14;
-    const deckGrad = ctx.createLinearGradient(0, slabTopY - slabTopDepth * 0.45, 0, slabTopY + slabTopDepth * 0.55);
-    deckGrad.addColorStop(0, palette.wallTop);
-    deckGrad.addColorStop(1, palette.plinthColor);
-    ctx.fillStyle = deckGrad;
-    ctx.beginPath();
-    ctx.moveTo(slabLeft + deckInset, slabTopY - slabTopDepth * 0.45);
-    ctx.lineTo(slabLeft + slabW - deckInset, slabTopY - slabTopDepth * 0.45);
-    ctx.lineTo(slabLeft + slabW, slabTopY + slabTopDepth * 0.55);
-    ctx.lineTo(slabLeft, slabTopY + slabTopDepth * 0.55);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
-    ctx.fillRect(slabLeft, slabTopY + slabTopDepth * 0.55 - 1.5 * resScale, slabW, 2 * resScale);
-
-    const faceGrad = ctx.createLinearGradient(slabLeft, 0, slabLeft + slabW, 0);
-    faceGrad.addColorStop(0, palette.plinthEdge);
-    faceGrad.addColorStop(0.28, palette.plinthColor);
-    faceGrad.addColorStop(0.75, palette.plinthEdge);
-    faceGrad.addColorStop(1, palette.floorNear);
-    ctx.fillStyle = faceGrad;
-    ctx.fillRect(slabLeft, slabTopY + slabTopDepth * 0.55, slabW, slabFrontH);
-    ctx.restore();
+    drawArchitecturalPodium(
+      ctx,
+      floorAnchorX - podiumW / 2,
+      podiumW,
+      floorAnchorY - podiumDepth * 0.1,
+      podiumDepth,
+      podiumDepth * 1.15,
+      config.podiumMaterial ?? 'travertine',
+      palette,
+      resScale
+    );
     return;
   }
 
   if (config.studioEffect === 'vignette') {
     ctx.save();
-    const vigGrad = ctx.createRadialGradient(cx, horizonY * 0.65, bw * 0.7, cx, h * 0.5, w * 0.92);
+    const vigGrad = ctx.createRadialGradient(
+      floorAnchorX,
+      horizonY * 0.65,
+      w * 0.18,
+      floorAnchorX,
+      h * 0.5,
+      w * 0.92
+    );
     vigGrad.addColorStop(0, 'rgba(255,255,255,0.16)');
     vigGrad.addColorStop(0.55, 'rgba(0,0,0,0)');
-    vigGrad.addColorStop(1, 'rgba(10, 12, 10, 0.28)');
+    vigGrad.addColorStop(1, 'rgba(10, 12, 10, 0.30)');
     ctx.fillStyle = vigGrad;
     ctx.fillRect(0, 0, w, h);
     ctx.restore();
   }
 }
 
-function drawStudioBackdropAndFloorShadow(
+export function renderStudioEnvironment(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  bounds: CylinderBounds,
+  horizonY: number,
+  podiumAnchorX: number,
+  podiumFloorY: number,
+  podiumW: number,
+  podiumDepth: number,
   config: BrandConfig,
   transparent: boolean,
   studioBgImg: HTMLImageElement | null,
   resScale: number
-): void {
-  const cx = bounds.centerX * w;
-  const bw = bounds.bodyWidth * w;
-  const baseY = bounds.baseY * h;
-  const transform = config.transform ?? DEFAULT_TRANSFORM;
+): BackdropPalette {
+  const palette = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
+  if (transparent) return palette;
 
-  if (!transparent) {
-    const palette = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
-    const horizonY = (bounds.baseY - 0.045) * h;
-
-    if (config.studioBackdrop === 'custom' && studioBgImg) {
-      const imgRatio = studioBgImg.naturalWidth / Math.max(1, studioBgImg.naturalHeight);
-      const canvasRatio = w / h;
-      let drawW = w;
-      let drawH = h;
-      let dx = 0;
-      let dy = 0;
-      if (imgRatio > canvasRatio) {
-        drawW = h * imgRatio;
-        dx = (w - drawW) / 2;
-      } else {
-        drawH = w / imgRatio;
-        dy = (h - drawH) / 2;
-      }
-      ctx.drawImage(studioBgImg, dx, dy, drawW, drawH);
+  if (config.studioBackdrop === 'custom' && studioBgImg) {
+    const imgRatio = studioBgImg.naturalWidth / Math.max(1, studioBgImg.naturalHeight);
+    const canvasRatio = w / h;
+    let drawW = w;
+    let drawH = h;
+    let dx = 0;
+    let dy = 0;
+    if (imgRatio > canvasRatio) {
+      drawW = h * imgRatio;
+      dx = (w - drawW) / 2;
     } else {
-      const wallGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-      wallGrad.addColorStop(0, palette.wallTop);
-      wallGrad.addColorStop(1, palette.wallHorizon);
-      ctx.fillStyle = wallGrad;
-      ctx.fillRect(0, 0, w, horizonY + 2);
+      drawH = w / imgRatio;
+      dy = (h - drawH) / 2;
+    }
+    ctx.drawImage(studioBgImg, dx, dy, drawW, drawH);
+  } else {
+    const wallGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+    wallGrad.addColorStop(0, palette.wallTop);
+    wallGrad.addColorStop(1, palette.wallHorizon);
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, w, horizonY + 2);
 
-      const floorGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-      floorGrad.addColorStop(0, palette.floorNear);
-      floorGrad.addColorStop(1, palette.floorFront);
-      ctx.fillStyle = floorGrad;
-      ctx.fillRect(0, horizonY, w, h - horizonY);
+    const floorGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+    floorGrad.addColorStop(0, palette.floorNear);
+    floorGrad.addColorStop(1, palette.floorFront);
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, horizonY, w, h - horizonY);
 
-      if (palette.horizonSharpness > 0.25) {
-        ctx.fillStyle = palette.isDark
-          ? `rgba(0,0,0,${0.25 * palette.horizonSharpness})`
-          : `rgba(42,36,28,${0.08 * palette.horizonSharpness})`;
-        ctx.fillRect(0, horizonY, w, Math.max(1, 1.5 * resScale));
-      }
-
-      if (config.studioBackdrop === 'limestone') {
-        const pat = ctx.createPattern(getFiberNoiseCanvas(), 'repeat');
-        if (pat) {
-          if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
-            pat.setTransform(new DOMMatrix().scale(resScale * 0.9, resScale * 0.9));
-          }
-          ctx.save();
-          ctx.globalAlpha = 0.75;
-          ctx.fillStyle = pat;
-          ctx.fillRect(0, 0, w, h);
-          ctx.restore();
-        }
-      }
+    if (palette.horizonSharpness > 0.25) {
+      ctx.fillStyle = palette.isDark
+        ? `rgba(0,0,0,${0.25 * palette.horizonSharpness})`
+        : `rgba(42,36,28,${0.08 * palette.horizonSharpness})`;
+      ctx.fillRect(0, horizonY, w, Math.max(1, 1.5 * resScale));
     }
 
-    drawStudioEffects(ctx, w, h, bounds, config, palette, resScale);
+    if (config.studioBackdrop === 'limestone') {
+      const pat = ctx.createPattern(getFiberNoiseCanvas(), 'repeat');
+      if (pat) {
+        if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
+          pat.setTransform(new DOMMatrix().scale(resScale * 0.9, resScale * 0.9));
+        }
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.fillStyle = pat;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+    }
   }
 
-  // Dynamic studio floor shadow projected from bottle's 3D transform (posX, posY, posZ, rotateDeg)
-  const tx = transform.posX * w;
-  const ty = transform.posY * h;
-  const scaleZ = clamp(transform.posZ, 0.65, 1.3);
-  const rotRad = (clamp(transform.rotateDeg, -45, 45) * Math.PI) / 180;
-  const lightRad = (clamp(config.studioLightAngleDeg, -75, 75) * Math.PI) / 180;
-
-  // Height above the studio floor increases when lifted (ty < 0) or tilted
-  const elevationPx = Math.max(
-    0,
-    -ty + Math.abs(Math.sin(rotRad)) * bw * 0.42 + Math.max(0, 1 - scaleZ) * h * 0.14
+  drawStudioEffects(
+    ctx,
+    w,
+    h,
+    horizonY,
+    podiumAnchorX,
+    podiumFloorY,
+    podiumW,
+    podiumDepth,
+    config,
+    palette,
+    resScale
   );
+
+  return palette;
+}
+
+export function drawBottleFloorShadow(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  floorY: number,
+  bw: number,
+  bodyH: number,
+  elevationPx: number,
+  scaleZ: number,
+  config: BrandConfig,
+  transparent: boolean,
+  resScale: number
+): void {
   const shadowIntensity = clamp(config.studioShadowIntensity, 0, 1.4);
   if (shadowIntensity <= 0.01) return;
 
+  const lightRad = (clamp(config.studioLightAngleDeg, -75, 75) * Math.PI) / 180;
   const spread = 1 + elevationPx / (bw * 1.15);
   const fade = 1 / (1 + elevationPx / (bw * 1.45));
-  const shadowCenterX = cx + tx + Math.sin(lightRad) * (bw * 0.12 + elevationPx * 0.32);
-  const shadowFloorY = baseY + Math.max(0, ty * 0.35) + bw * 0.012;
+  const shadowCenterX = centerX + Math.sin(lightRad) * (bw * 0.10 + elevationPx * 0.30);
+  const shadowFloorY = floorY + bw * 0.012;
 
   if (!transparent) {
     if (config.studioShadowStyle === 'long-sun') {
-      // Crisp-edged diagonal bottle cast silhouette projected cleanly across the floor
-      const reachX = Math.sin(lightRad) * bw * (1.35 + Math.abs(Math.tan(lightRad)) * 0.55) * spread;
-      const reachY = -bw * 0.16 * spread;
-      const anchorX = cx + tx;
+      // True stretched bottle silhouette cast onto the studio floor along light angle
+      const reachX = Math.sin(lightRad) * bodyH * 0.85 * spread;
+      const reachY = -bw * 0.28 * spread;
+      const dir = reachX >= 0 ? 1 : -1;
+      const anchorX = centerX;
       const anchorY = shadowFloorY;
-      const endX = anchorX + reachX;
-      const endY = anchorY + reachY;
-      const baseHalfW = bw * 0.44 * scaleZ;
-      const tipHalfW = bw * 0.28 * spread * scaleZ;
+      const shoulderT = 0.68;
+      const shX = anchorX + reachX * shoulderT;
+      const shY = anchorY + reachY * shoulderT;
+      const neckX = anchorX + reachX * 0.82;
+      const neckY = anchorY + reachY * 0.82;
+      const tipX = anchorX + reachX;
+      const tipY = anchorY + reachY;
+
+      const halfB = bw * 0.47 * scaleZ;
+      const halfNeck = bw * 0.16 * scaleZ;
 
       ctx.save();
       if (typeof ctx.filter === 'string') {
-        ctx.filter = `blur(${Math.round((3.5 + elevationPx * 0.08) * resScale)}px)`;
+        ctx.filter = `blur(${Math.round((2.6 + elevationPx * 0.07) * resScale)}px)`;
       }
-      const sunGrad = ctx.createLinearGradient(anchorX, anchorY, endX, endY);
+      const sunGrad = ctx.createLinearGradient(anchorX, anchorY, tipX, tipY);
       sunGrad.addColorStop(0, `rgba(16, 18, 14, ${0.34 * shadowIntensity * fade})`);
       sunGrad.addColorStop(0.55, `rgba(16, 18, 14, ${0.18 * shadowIntensity * fade})`);
       sunGrad.addColorStop(1, 'rgba(16, 18, 14, 0)');
       ctx.fillStyle = sunGrad;
+
       ctx.beginPath();
-      ctx.moveTo(anchorX - baseHalfW, anchorY);
-      ctx.lineTo(anchorX + baseHalfW, anchorY);
-      ctx.lineTo(endX + tipHalfW, endY);
-      ctx.quadraticCurveTo(endX + reachX * 0.1, endY - bw * 0.06, endX - tipHalfW, endY);
+      ctx.moveTo(anchorX - halfB, anchorY);
+      ctx.lineTo(anchorX + halfB, anchorY);
+      ctx.lineTo(shX + halfB * 0.92, shY + (dir > 0 ? bw * 0.05 : -bw * 0.05));
+      ctx.lineTo(neckX + halfNeck, neckY + bw * 0.02);
+      ctx.lineTo(tipX + halfNeck * 1.15, tipY);
+      ctx.lineTo(tipX - halfNeck * 1.15, tipY);
+      ctx.lineTo(neckX - halfNeck, neckY - bw * 0.02);
+      ctx.lineTo(shX - halfB * 0.92, shY - (dir > 0 ? bw * 0.05 : -bw * 0.05));
       ctx.closePath();
       ctx.fill();
       ctx.restore();
@@ -683,8 +895,8 @@ function drawStudioBackdropAndFloorShadow(
         shadowFloorY + bw * 0.02,
         rx
       );
-      castGrad.addColorStop(0, `rgba(18, 20, 16, ${0.2 * shadowIntensity * fade})`);
-      castGrad.addColorStop(0.5, `rgba(18, 20, 16, ${0.085 * shadowIntensity * fade})`);
+      castGrad.addColorStop(0, `rgba(18, 20, 16, ${0.21 * shadowIntensity * fade})`);
+      castGrad.addColorStop(0.5, `rgba(18, 20, 16, ${0.09 * shadowIntensity * fade})`);
       castGrad.addColorStop(1, 'rgba(18, 20, 16, 0)');
       ctx.fillStyle = castGrad;
       ctx.beginPath();
@@ -702,9 +914,9 @@ function drawStudioBackdropAndFloorShadow(
     }
   }
 
-  // Tight alpha-only AO contact/drop ellipse beneath bottle (works on both Studio & Transparent PNG)
+  // Tight alpha-only AO contact/drop ellipse beneath bottle (works on Studio & Transparent PNG)
   ctx.save();
-  const aoRx = bw * 0.58 * spread * scaleZ;
+  const aoRx = bw * 0.56 * spread * scaleZ;
   const aoRy = bw * 0.048 * spread * scaleZ;
   const aoGrad = ctx.createRadialGradient(
     shadowCenterX,
@@ -825,7 +1037,12 @@ function traceVesselPath(
   ctx.lineTo(g.left, g.baseY - rBottom);
   ctx.quadraticCurveTo(g.left, g.baseY, g.left + rBottom, g.baseY + g.baseCurveDrop * 0.35);
 
-  ctx.quadraticCurveTo(g.cx, g.baseY + g.baseCurveDrop, g.right - rBottom, g.baseY + g.baseCurveDrop * 0.35);
+  ctx.quadraticCurveTo(
+    g.cx,
+    g.baseY + g.baseCurveDrop,
+    g.right - rBottom,
+    g.baseY + g.baseCurveDrop * 0.35
+  );
   ctx.quadraticCurveTo(g.right, g.baseY, g.right, g.baseY - rBottom);
 
   if (shoulderStyle === 'tapered') {
@@ -862,6 +1079,48 @@ function traceVesselPath(
   ctx.closePath();
 }
 
+function drawGlassDipTube(
+  ctx: CanvasRenderingContext2D,
+  g: VesselGeometryPx,
+  closureType: ClosureType
+): void {
+  if (closureType === 'disc-top' || closureType === 'tall-disc-top') return;
+
+  const endX = g.left + g.bw * 0.18;
+  const endY = g.baseY - g.bw * 0.06;
+  const tubeW = Math.max(2, g.bw * 0.022);
+  const ctrlX = g.cx + g.bw * 0.05;
+  const ctrlY = (g.shoulderY + g.baseY) * 0.52;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  // Soft outer refraction edge of internal dip tube
+  ctx.strokeStyle = 'rgba(20, 24, 20, 0.24)';
+  ctx.lineWidth = tubeW * 1.45;
+  ctx.beginPath();
+  ctx.moveTo(g.cx, g.neckBottomY);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+  ctx.stroke();
+
+  // Translucent frosted straw body
+  ctx.strokeStyle = 'rgba(246, 248, 246, 0.44)';
+  ctx.lineWidth = tubeW * 0.92;
+  ctx.beginPath();
+  ctx.moveTo(g.cx, g.neckBottomY);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+  ctx.stroke();
+
+  // Crisp inner highlight filament
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = Math.max(0.8, tubeW * 0.28);
+  ctx.beginPath();
+  ctx.moveTo(g.cx - tubeW * 0.22, g.neckBottomY);
+  ctx.quadraticCurveTo(ctrlX - tubeW * 0.22, ctrlY, endX - tubeW * 0.2, endY);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawCylinderMaterialPass(
   ctx: CanvasRenderingContext2D,
   left: number,
@@ -874,7 +1133,9 @@ function drawCylinderMaterialPass(
   shoulderY?: number,
   resScale = 1,
   lightShift = 0,
-  pitchSin = 0
+  pitchSin = 0,
+  closureType?: ClosureType,
+  glassGeometry?: VesselGeometryPx
 ): void {
   const base = hexToRgb(baseHex);
   const grad = ctx.createLinearGradient(left, top, left + width, top);
@@ -947,6 +1208,10 @@ function drawCylinderMaterialPass(
     ctx.fillRect(left, top, width, height);
 
     if (isGlassBody) {
+      if (glassGeometry && closureType) {
+        drawGlassDipTube(ctx, glassGeometry, closureType);
+      }
+
       const bodyTop = shoulderY ? Math.max(top + height * 0.24, shoulderY + width * 0.14) : top + height * 0.26;
       const puntTop = top + height - width * 0.13;
       const liquidGrad = ctx.createLinearGradient(left, bodyTop, left + width, bodyTop);
@@ -957,12 +1222,12 @@ function drawCylinderMaterialPass(
       ctx.fillStyle = liquidGrad;
       ctx.fillRect(left + width * 0.05, bodyTop, width * 0.9, Math.max(0, puntTop - bodyTop));
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
       ctx.fillRect(left + width * 0.042, top, width * 0.016, height);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
       ctx.fillRect(left + width * 0.942, top, width * 0.014, height);
 
-      ctx.strokeStyle = rgbStr(adjustLightness(base, 0.48), 0.65);
+      ctx.strokeStyle = rgbStr(adjustLightness(base, 0.48), 0.68);
       ctx.lineWidth = Math.max(1.2, width * 0.007);
       ctx.beginPath();
       ctx.ellipse(
@@ -1024,7 +1289,6 @@ function drawVesselPatternOverlay(
 
   ctx.save();
   if (patternMode === 'fluted') {
-    // True 3D architectural fluted vertical ribs wrapped around cylinder angle
     const ribCount = Math.round(14 / pScale);
     for (let i = 0; i < ribCount; i++) {
       const a0 = -Math.PI / 2 + (i / ribCount) * Math.PI;
@@ -1087,7 +1351,6 @@ function drawVesselPatternOverlay(
       idx++;
     }
   } else if (patternMode === 'dew') {
-    // Minimal luxury condensation micro-droplets with curved specular rim highlights
     let seed = 701;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -1099,13 +1362,11 @@ function drawVesselPatternOverlay(
       const dy = bodyTop + (g.baseY - bodyTop) * (0.04 + rand() * 0.92);
       const r = g.bw * (0.008 + rand() * 0.017) * pScale;
 
-      // Subtle shadow below droplet
       ctx.fillStyle = `rgba(10, 14, 10, ${0.24 * strength})`;
       ctx.beginPath();
       ctx.ellipse(dx + r * 0.18, dy + r * 0.38, r * 0.95, r * 0.8, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Translucent spherical water dome
       const dGrad = ctx.createRadialGradient(
         dx - r * 0.3,
         dy - r * 0.35,
@@ -1122,7 +1383,6 @@ function drawVesselPatternOverlay(
       ctx.ellipse(dx, dy, r * 0.88, r * 1.08, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Crisp micro-specular dot
       ctx.fillStyle = `rgba(255, 255, 255, ${0.88 * strength})`;
       ctx.beginPath();
       ctx.arc(dx - r * 0.28, dy - r * 0.34, Math.max(0.8, r * 0.22), 0, Math.PI * 2);
@@ -1142,7 +1402,6 @@ function drawVesselPatternOverlay(
     }
   }
 
-  // Re-apply subtle cylindrical shading wrap on top of pattern so it hugs the 3D curvature
   const baseRgb = hexToRgb(baseHex);
   const wrapGrad = ctx.createLinearGradient(g.left, 0, g.right, 0);
   wrapGrad.addColorStop(0, rgbStr(adjustLightness(baseRgb, -0.35), 0.32));
@@ -1172,6 +1431,24 @@ function resolveClosureAppearance(
   return { hex: bottle.bodyHex, material: mat };
 }
 
+function resolveCollarRingStyle(
+  collarAccent: CollarAccent,
+  closureHex: string,
+  closureMat: VesselMaterial
+): { hex: string; material: VesselMaterial } {
+  switch (collarAccent) {
+    case 'brass':
+      return { hex: '#B9985A', material: 'brushed-aluminum' };
+    case 'chrome':
+      return { hex: '#D4D7DA', material: 'brushed-aluminum' };
+    case 'obsidian':
+      return { hex: '#1B1D1B', material: 'satin-ceramic' };
+    case 'match':
+    default:
+      return { hex: closureHex, material: closureMat };
+  }
+}
+
 function drawClosurePart(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -1198,6 +1475,7 @@ function drawClosure(
   closureType: ClosureType,
   hex: string,
   material: VesselMaterial,
+  collarAccent: CollarAccent,
   resScale: number
 ): void {
   const baseRgb = hexToRgb(hex);
@@ -1212,20 +1490,30 @@ function drawClosure(
   const collarW = g.neckWidth * 1.08;
   const collarX = g.cx - collarW / 2;
 
-  const neckCollarH = g.bw * 0.045;
+  const ringStyle = resolveCollarRingStyle(collarAccent, hex, material);
+  const neckCollarH = g.bw * (collarAccent === 'match' ? 0.045 : 0.062);
   const neckCollarY = g.neckBottomY - neckCollarH;
   drawClosurePart(
     ctx,
-    g.neckLeft - edgeInset,
+    g.neckLeft - edgeInset * 1.4,
     neckCollarY,
-    g.neckWidth + edgeInset * 2,
+    g.neckWidth + edgeInset * 2.8,
     neckCollarH + 4 * resScale,
     2 * resScale,
-    hex,
-    material,
+    ringStyle.hex,
+    ringStyle.material,
     resScale,
     lightShift
   );
+  if (collarAccent !== 'match') {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillRect(
+      g.neckLeft - edgeInset,
+      neckCollarY + resScale,
+      g.neckWidth + edgeInset * 2,
+      Math.max(1, resScale)
+    );
+  }
 
   const closureSeatY = neckCollarY;
 
@@ -1248,7 +1536,15 @@ function drawClosure(
     ctx.strokeStyle = darkLine;
     ctx.lineWidth = Math.max(1, g.bw * 0.006);
     ctx.beginPath();
-    ctx.ellipse(g.cx, capY + capW * 0.06, capW * 0.36, Math.max(1, discRy * 0.68), 0, 0.1, Math.PI - 0.1);
+    ctx.ellipse(
+      g.cx,
+      capY + capW * 0.06,
+      capW * 0.36,
+      Math.max(1, discRy * 0.68),
+      0,
+      0.1,
+      Math.PI - 0.1
+    );
     ctx.stroke();
 
     ctx.fillStyle = darkLine;
@@ -1281,14 +1577,36 @@ function drawClosure(
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(headLeft, headTop + headH * 0.45);
-    ctx.quadraticCurveTo(g.cx - g.bw * 0.12 * yawCos + yawSignShift, headTop, headRight - 4 * resScale, headTop);
+    ctx.quadraticCurveTo(
+      g.cx - g.bw * 0.12 * yawCos + yawSignShift,
+      headTop,
+      headRight - 4 * resScale,
+      headTop
+    );
     ctx.quadraticCurveTo(headRight, headTop, headRight, headTop + headH * 0.4);
     ctx.lineTo(headRight, headTop + headH * 0.88);
     ctx.lineTo(g.cx - stemW * 0.45, headTop + headH * 0.88);
-    ctx.quadraticCurveTo(g.cx - g.bw * 0.18 * yawCos + yawSignShift, headTop + headH * 0.62, headLeft, headTop + headH * 0.72);
+    ctx.quadraticCurveTo(
+      g.cx - g.bw * 0.18 * yawCos + yawSignShift,
+      headTop + headH * 0.62,
+      headLeft,
+      headTop + headH * 0.72
+    );
     ctx.closePath();
     ctx.clip();
-    drawCylinderMaterialPass(ctx, headLeft, headTop, headRight - headLeft, headH, hex, material, false, undefined, resScale, lightShift);
+    drawCylinderMaterialPass(
+      ctx,
+      headLeft,
+      headTop,
+      headRight - headLeft,
+      headH,
+      hex,
+      material,
+      false,
+      undefined,
+      resScale,
+      lightShift
+    );
     const spoutSheen = ctx.createLinearGradient(0, headTop, 0, headTop + headH);
     spoutSheen.addColorStop(0, 'rgba(255,255,255,0.22)');
     spoutSheen.addColorStop(0.5, 'rgba(255,255,255,0)');
@@ -1366,10 +1684,20 @@ function drawClosure(
   ctx.beginPath();
   if (isFineMist) {
     ctx.moveTo(nozzleX, headTopY + g.bw * 0.07);
-    ctx.quadraticCurveTo(g.cx - g.bw * 0.05 * yawCos + yawSignShift, headTopY - g.bw * 0.04, tailX - g.bw * 0.04, headTopY + g.bw * 0.04);
+    ctx.quadraticCurveTo(
+      g.cx - g.bw * 0.05 * yawCos + yawSignShift,
+      headTopY - g.bw * 0.04,
+      tailX - g.bw * 0.04,
+      headTopY + g.bw * 0.04
+    );
     ctx.quadraticCurveTo(tailX + g.bw * 0.04, headBaseY - g.bw * 0.04, tailX, headBaseY);
     ctx.lineTo(riserX - g.bw * 0.06, headBaseY);
-    ctx.quadraticCurveTo(g.cx - g.bw * 0.22 * yawCos + yawSignShift, headTopY + g.bw * 0.14, nozzleX, headTopY + g.bw * 0.14);
+    ctx.quadraticCurveTo(
+      g.cx - g.bw * 0.22 * yawCos + yawSignShift,
+      headTopY + g.bw * 0.14,
+      nozzleX,
+      headTopY + g.bw * 0.14
+    );
   } else {
     ctx.moveTo(nozzleX, headTopY + g.bw * 0.03);
     ctx.lineTo(g.cx - g.bw * 0.04 * yawCos + yawSignShift, headTopY);
@@ -1435,7 +1763,8 @@ function drawSpacedText(
   centerX: number,
   y: number,
   letterSpacingPx: number,
-  maxWidthPx?: number
+  maxWidthPx?: number,
+  align: 'center' | 'left' = 'center'
 ): void {
   if (!text) return;
   const chars = Array.from(text);
@@ -1456,7 +1785,7 @@ function drawSpacedText(
     ctx.translate(-centerX, -y);
   }
 
-  let cursorX = centerX - totalWidth / scale / 2;
+  let cursorX = align === 'center' ? centerX - totalWidth / scale / 2 : centerX;
   ctx.textAlign = 'left';
   for (let i = 0; i < chars.length; i++) {
     ctx.fillText(chars[i], cursorX, y);
@@ -1472,17 +1801,15 @@ function drawReusableVerticalMark(
   vesselMaterial: VesselMaterial,
   finish: ReusableFinish,
   intensity: number,
-  metrics: PlacementMetrics,
-  canvasWidth: number,
-  canvasHeight: number
+  cx: number,
+  cy: number,
+  fontSize: number,
+  maxSpan: number,
+  resScale: number
 ): void {
   const cleanText = text.trim();
   if (!cleanText) return;
 
-  const s = canvasWidth / 896;
-  const cx = metrics.reusableAnchor.centerX * canvasWidth;
-  const cy = metrics.reusableAnchor.centerY * canvasHeight;
-  const fontSize = metrics.reusableAnchor.fontSizeW * canvasWidth;
   const tracking = fontSize * 0.16;
   const isDarkSurface = tone === 'forest';
 
@@ -1496,13 +1823,12 @@ function drawReusableVerticalMark(
   const measuredW =
     chars.reduce((acc, c) => acc + ctx.measureText(c).width, 0) +
     tracking * Math.max(0, chars.length - 1);
-  const maxSpan = metrics.reusableAnchor.spanHeightH * canvasHeight;
 
   if (finish === 'ingrained') {
     if (vesselMaterial === 'architectural-glass') {
       ctx.globalAlpha = 0.28 * intensity;
       ctx.fillStyle = isDarkSurface ? 'rgba(0, 0, 0, 0.5)' : 'rgba(28, 32, 26, 0.35)';
-      drawSpacedText(ctx, cleanText, -0.7 * s, -0.8 * s, tracking, maxSpan);
+      drawSpacedText(ctx, cleanText, -0.7 * resScale, -0.8 * resScale, tracking, maxSpan);
 
       ctx.globalAlpha = 0.62 * intensity;
       ctx.fillStyle = isDarkSurface ? 'rgba(245, 248, 244, 0.8)' : 'rgba(255, 255, 255, 0.88)';
@@ -1510,11 +1836,11 @@ function drawReusableVerticalMark(
     } else {
       ctx.globalAlpha = 0.55 * intensity;
       ctx.fillStyle = isDarkSurface ? 'rgba(196, 218, 200, 0.34)' : 'rgba(255, 253, 248, 0.65)';
-      drawSpacedText(ctx, cleanText, 0.9 * s, 1.1 * s, tracking, maxSpan);
+      drawSpacedText(ctx, cleanText, 0.9 * resScale, 1.1 * resScale, tracking, maxSpan);
 
       ctx.globalAlpha = 0.65 * intensity;
       ctx.fillStyle = isDarkSurface ? 'rgba(4, 10, 6, 0.72)' : 'rgba(48, 42, 34, 0.34)';
-      drawSpacedText(ctx, cleanText, -0.9 * s, -1.0 * s, tracking, maxSpan);
+      drawSpacedText(ctx, cleanText, -0.9 * resScale, -1.0 * resScale, tracking, maxSpan);
 
       ctx.globalAlpha = 0.42 * intensity;
       ctx.fillStyle = isDarkSurface ? '#0A160E' : '#574E42';
@@ -1523,11 +1849,11 @@ function drawReusableVerticalMark(
   } else if (finish === 'embossed') {
     ctx.globalAlpha = 0.5 * intensity;
     ctx.fillStyle = isDarkSurface ? 'rgba(4, 10, 6, 0.75)' : 'rgba(45, 40, 32, 0.32)';
-    drawSpacedText(ctx, cleanText, 1.1 * s, 1.3 * s, tracking, maxSpan);
+    drawSpacedText(ctx, cleanText, 1.1 * resScale, 1.3 * resScale, tracking, maxSpan);
 
     ctx.globalAlpha = 0.72 * intensity;
     ctx.fillStyle = isDarkSurface ? 'rgba(180, 205, 186, 0.36)' : 'rgba(255, 254, 250, 0.72)';
-    drawSpacedText(ctx, cleanText, -0.9 * s, -0.9 * s, tracking, maxSpan);
+    drawSpacedText(ctx, cleanText, -0.9 * resScale, -0.9 * resScale, tracking, maxSpan);
 
     ctx.globalAlpha = 0.36 * intensity;
     ctx.fillStyle = isDarkSurface ? '#4E6B50' : '#D9D1C3';
@@ -1551,7 +1877,7 @@ function drawReusableVerticalMark(
 
     ctx.globalAlpha = 0.25 * intensity;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-    drawSpacedText(ctx, cleanText, 0.7 * s, 0.9 * s, tracking, maxSpan);
+    drawSpacedText(ctx, cleanText, 0.7 * resScale, 0.9 * resScale, tracking, maxSpan);
 
     ctx.globalAlpha = Math.min(1, Math.max(0.05, 0.74 * intensity));
     ctx.fillStyle = metalGrad;
@@ -1565,70 +1891,458 @@ function drawReusableVerticalMark(
   ctx.restore();
 }
 
-export interface RenderVesselOptions {
-  transparent?: boolean;
-  patternImg?: HTMLImageElement | null;
-  studioBgImg?: HTMLImageElement | null;
+function applyBrandFinishShader(
+  bCtx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  finish: BrandFinish,
+  bodyHex: string
+): void {
+  if (finish === 'silkscreen') return;
+
+  bCtx.save();
+  bCtx.globalCompositeOperation = 'source-atop';
+
+  if (finish === 'brass-foil' || finish === 'silver-foil') {
+    const grad = bCtx.createLinearGradient(0, 0, w, h * 0.9);
+    if (finish === 'brass-foil') {
+      grad.addColorStop(0, '#8A6F3A');
+      grad.addColorStop(0.25, '#DFC487');
+      grad.addColorStop(0.45, '#FAF0D0');
+      grad.addColorStop(0.66, '#AE8F50');
+      grad.addColorStop(0.86, '#E8CE92');
+      grad.addColorStop(1, '#816733');
+    } else {
+      grad.addColorStop(0, '#7D8489');
+      grad.addColorStop(0.24, '#D9DFE3');
+      grad.addColorStop(0.44, '#FFFFFF');
+      grad.addColorStop(0.68, '#959DA2');
+      grad.addColorStop(0.88, '#E4E8EC');
+      grad.addColorStop(1, '#798085');
+    }
+    bCtx.fillStyle = grad;
+    bCtx.fillRect(0, 0, w, h);
+  } else if (finish === 'blind-deboss') {
+    const rgb = hexToRgb(bodyHex);
+    const debossGrad = bCtx.createLinearGradient(0, 0, 0, h);
+    debossGrad.addColorStop(0, rgbStr(adjustLightness(rgb, -0.26), 0.95));
+    debossGrad.addColorStop(1, rgbStr(adjustLightness(rgb, -0.16), 0.95));
+    bCtx.fillStyle = debossGrad;
+    bCtx.fillRect(0, 0, w, h);
+  }
+
+  bCtx.restore();
 }
 
-export function renderVesselToCanvas(
-  canvas: HTMLCanvasElement,
+/**
+ * Renders the flat front cylindrical label strip at high supersampling, ready to be wrapped
+ * horizontally across the curved bottle front hemisphere via slice mapping.
+ */
+function buildBrandStripCanvas(
+  bottle: BottleVariant,
+  logoImg: HTMLImageElement | null,
+  config: BrandConfig,
+  adjustment: BottleAdjustment,
+  metrics: PlacementMetrics,
+  stripW: number,
+  stripH: number,
+  labelTopPx: number,
+  labelHeightPx: number,
+  canvasHeight: number
+): HTMLCanvasElement {
+  const off = document.createElement('canvas');
+  off.width = Math.max(64, Math.round(stripW));
+  off.height = Math.max(64, Math.round(stripH));
+  const ctx = off.getContext('2d');
+  if (!ctx) return off;
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const inkHex = metrics.resolvedInkHex;
+  const s = stripW / 320;
+  const layout = config.labelLayout ?? 'minimal-center';
+
+  // Matte Paper Label Backing (only drawn in offscreen strip so paper wraps cylindrically too)
+  if (config.surfaceMode === 'matte-label') {
+    const padX = stripW * 0.055;
+    const padY = stripH * 0.018;
+    ctx.save();
+    ctx.fillStyle = 'rgba(244, 240, 233, 0.96)';
+    ctx.beginPath();
+    ctx.roundRect(padX, padY, stripW - padX * 2, stripH - padY * 2, 5 * s);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20, 22, 18, 0.08)';
+    ctx.lineWidth = Math.max(1, 1.2 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const adjX = adjustment.offsetX * stripW * 0.45;
+  const adjY = -adjustment.offsetY * stripH * 0.45;
+  const scaleMult = adjustment.scaleMultiplier;
+  const logoMaxW = Math.max(1200, Math.round(stripW * 1.4));
+  const tintedLogo = logoImg ? buildTintedLogoCanvas(logoImg, inkHex, logoMaxW) : null;
+
+  const drawLogoAt = (cx: number, topY: number, widthPx: number) => {
+    if (!tintedLogo) return 0;
+    const hPx = widthPx / Math.max(0.2, config.logoAspectRatio);
+    ctx.drawImage(tintedLogo, cx - widthPx / 2, topY, widthPx, hPx);
+    return hPx;
+  };
+
+  if (layout === 'side-spine') {
+    // Editorial two-column asymmetrical layout inspired by contemporary apothecary packaging
+    const leftX = stripW * 0.13 + adjX;
+    const colMaxW = stripW * 0.56;
+    const logoW = stripW * clamp(config.logoWidthRatio * 0.68 * scaleMult, 0.16, 0.46);
+    if (tintedLogo) {
+      const hPx = logoW / Math.max(0.2, config.logoAspectRatio);
+      ctx.drawImage(tintedLogo, leftX, stripH * 0.09 + adjY, logoW, hPx);
+    }
+
+    if (config.showProductText) {
+      const titleFont = stripW * 0.096 * scaleMult;
+      const subFont = stripW * 0.047 * scaleMult;
+      const titleY = stripH * 0.66 - config.bottomOffsetRatio * stripH * 0.25 + adjY;
+
+      ctx.fillStyle = inkHex;
+      ctx.textBaseline = 'top';
+      ctx.font = `700 ${titleFont}px "Plus Jakarta Sans", sans-serif`;
+      drawSpacedText(ctx, bottle.productTitle, leftX, titleY, titleFont * 0.02, colMaxW, 'left');
+
+      ctx.font = `500 ${subFont}px "DM Sans", sans-serif`;
+      drawSpacedText(
+        ctx,
+        bottle.productSubtitle,
+        leftX,
+        titleY + titleFont * 1.24,
+        0,
+        colMaxW,
+        'left'
+      );
+
+      ctx.globalAlpha = 0.68;
+      ctx.font = `500 ${subFont * 0.88}px "DM Sans", sans-serif`;
+      drawSpacedText(
+        ctx,
+        bottle.capacityLabel || '500 ml',
+        leftX,
+        stripH * 0.87 + adjY,
+        subFont * 0.05,
+        colMaxW,
+        'left'
+      );
+      ctx.globalAlpha = 1;
+    }
+
+    // Large architectural vertical brand mark along right spine
+    if (config.showReusableText) {
+      const spineText = config.reusableText.trim() || 'REUSABLE BOTTLE';
+      ctx.save();
+      ctx.translate(stripW * 0.83, stripH * 0.50);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = inkHex;
+      ctx.globalAlpha = 0.38 * config.reusableIntensity;
+      ctx.font = `600 ${stripW * 0.088}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textBaseline = 'middle';
+      drawSpacedText(ctx, spineText, 0, 0, stripW * 0.018, stripH * 0.78, 'center');
+      ctx.restore();
+    }
+  } else if (layout === 'apothecary-band') {
+    const cx = stripW * 0.5 + adjX;
+    const padX = stripW * 0.11;
+    const bandTop = stripH * 0.12 + adjY;
+    const bandBot = stripH * 0.86 + adjY;
+    const lineW = Math.max(1.2, 1.6 * s);
+
+    ctx.strokeStyle = inkHex;
+    ctx.lineWidth = lineW;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(padX, bandTop);
+    ctx.lineTo(stripW - padX, bandTop);
+    ctx.moveTo(padX, bandBot);
+    ctx.lineTo(stripW - padX, bandBot);
+    ctx.stroke();
+
+    // Inner subtle hairline rule
+    ctx.globalAlpha = 0.28;
+    ctx.beginPath();
+    ctx.moveTo(padX, bandBot - stripH * 0.11);
+    ctx.lineTo(stripW - padX, bandBot - stripH * 0.11);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    const logoW = stripW * clamp(config.logoWidthRatio * 0.92 * scaleMult, 0.24, 0.62);
+    const logoTop = bandTop + stripH * 0.08;
+    const logoH = drawLogoAt(cx, logoTop, logoW);
+
+    if (config.showProductText) {
+      const titleFont = stripW * 0.095 * scaleMult;
+      const subFont = stripW * 0.045 * scaleMult;
+      const titleY = Math.max(logoTop + logoH + stripH * 0.08, stripH * 0.46 + adjY);
+
+      ctx.fillStyle = inkHex;
+      ctx.textBaseline = 'top';
+      ctx.font = `700 ${titleFont}px "Plus Jakarta Sans", sans-serif`;
+      drawSpacedText(ctx, bottle.productTitle, cx, titleY, titleFont * 0.05, stripW * 0.76, 'center');
+
+      ctx.font = `500 ${subFont}px "DM Sans", sans-serif`;
+      drawSpacedText(
+        ctx,
+        bottle.productSubtitle,
+        cx,
+        titleY + titleFont * 1.32,
+        0,
+        stripW * 0.78,
+        'center'
+      );
+    }
+
+    const footerY = bandBot - stripH * 0.055;
+    ctx.fillStyle = inkHex;
+    ctx.globalAlpha = 0.72;
+    ctx.font = `600 ${stripW * 0.036}px "DM Sans", sans-serif`;
+    ctx.textBaseline = 'middle';
+    const footerTxt = config.showReusableText
+      ? `${bottle.capacityLabel || '500 ml'} · ${config.reusableText}`
+      : bottle.capacityLabel || '500 ml';
+    drawSpacedText(ctx, footerTxt, cx, footerY, stripW * 0.006, stripW * 0.76, 'center');
+    ctx.globalAlpha = 1;
+  } else if (layout === 'monogram-top') {
+    const cx = stripW * 0.5 + adjX;
+    const logoW = stripW * clamp(config.logoWidthRatio * 0.96 * scaleMult, 0.24, 0.64);
+    drawLogoAt(cx, stripH * 0.08 + adjY, logoW);
+
+    if (config.showReusableText) {
+      drawReusableVerticalMark(
+        ctx,
+        config.reusableText,
+        bottle.tone,
+        config.vesselMaterial,
+        config.reusableFinish,
+        config.reusableIntensity,
+        cx,
+        stripH * 0.44 + adjY,
+        Math.min(stripW * 0.072, stripH * 0.048),
+        stripH * 0.38,
+        s
+      );
+    }
+
+    if (config.showProductText) {
+      const titleFont = stripW * 0.095 * scaleMult;
+      const subFont = stripW * 0.045 * scaleMult;
+      const bottomBase = stripH * (1 - clamp(config.bottomOffsetRatio, 0.02, 0.26)) + adjY;
+      const titleY = bottomBase - titleFont * 1.8;
+
+      ctx.fillStyle = inkHex;
+      ctx.textBaseline = 'top';
+      ctx.font = `700 ${titleFont}px "Plus Jakarta Sans", sans-serif`;
+      drawSpacedText(ctx, bottle.productTitle, cx, titleY, titleFont * 0.04, stripW * 0.84, 'center');
+
+      ctx.font = `500 ${subFont}px "DM Sans", sans-serif`;
+      drawSpacedText(
+        ctx,
+        bottle.productSubtitle,
+        cx,
+        titleY + titleFont * 1.24,
+        0,
+        stripW * 0.88,
+        'center'
+      );
+    }
+  } else {
+    // 'minimal-center': Classic rill layout aligned cleanly with parametric anchor points
+    const cx = stripW * 0.5 + adjX;
+    const toStripY = (normY: number) =>
+      ((normY * canvasHeight - labelTopPx) / Math.max(1, labelHeightPx)) * stripH;
+
+    if (config.showReusableText) {
+      drawReusableVerticalMark(
+        ctx,
+        config.reusableText,
+        bottle.tone,
+        config.vesselMaterial,
+        config.reusableFinish,
+        config.reusableIntensity,
+        cx,
+        toStripY(metrics.reusableAnchor.centerY),
+        Math.min(stripW * 0.082, stripH * 0.048),
+        (metrics.reusableAnchor.spanHeightH / Math.max(0.05, metrics.labelArea.height)) * stripH,
+        s
+      );
+    }
+
+    const logoW = stripW * clamp((config.logoWidthRatio / 0.86) * scaleMult, 0.18, 0.84);
+    const logoH = logoW / Math.max(0.2, config.logoAspectRatio);
+    const logoY = toStripY(metrics.logoRect.y);
+    if (tintedLogo) {
+      ctx.drawImage(tintedLogo, cx - logoW / 2, logoY, logoW, logoH);
+    }
+
+    if (config.showProductText) {
+      const titleFont = stripW * 0.095 * scaleMult;
+      const subFont = stripW * 0.045 * scaleMult;
+      const titleY = toStripY(metrics.titleAnchor.topY);
+      const subY = toStripY(metrics.subtitleAnchor.topY);
+
+      ctx.fillStyle = inkHex;
+      ctx.textBaseline = 'top';
+      ctx.font = `700 ${titleFont}px "Plus Jakarta Sans", sans-serif`;
+      drawSpacedText(ctx, bottle.productTitle, cx, titleY, titleFont * 0.03, stripW * 0.9, 'center');
+
+      ctx.font = `500 ${subFont}px "DM Sans", sans-serif`;
+      drawSpacedText(
+        ctx,
+        bottle.productSubtitle,
+        cx,
+        subY,
+        0,
+        stripW * 0.94,
+        'center'
+      );
+    }
+  }
+
+  applyBrandFinishShader(ctx, off.width, off.height, config.brandFinish ?? 'silkscreen', bottle.bodyHex);
+  return off;
+}
+
+export interface DrawBottleCallOptions {
+  transparent?: boolean;
+  patternImg?: HTMLImageElement | null;
+  override?: BottleOverride;
+  palette?: BackdropPalette;
+  drawShadow?: boolean;
+  drawFloorReflection?: boolean;
+}
+
+export function drawBottleAndBranding(
+  ctx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number,
   bottle: BottleVariant,
   logoImg: HTMLImageElement | null,
   config: BrandConfig,
   adjustment: BottleAdjustment = DEFAULT_ADJUSTMENT,
   showGuides = false,
-  options?: RenderVesselOptions
-): void {
-  const width = canvas.width;
-  const height = canvas.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-
-  const resScale = width / 896;
+  options?: DrawBottleCallOptions
+): { metrics: PlacementMetrics; g: VesselGeometryPx } {
+  const resScale = canvasWidth / 896;
   const transparent = options?.transparent ?? config.exportBackground === 'transparent';
-  const transform = config.transform ?? DEFAULT_TRANSFORM;
-
-  ctx.clearRect(0, 0, width, height);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  const override = options?.override;
+  const transform =
+    override?.useCustomPose && override.transform
+      ? override.transform
+      : config.transform ?? DEFAULT_TRANSFORM;
+  const patternMode = override?.patternMode ?? config.patternMode ?? 'none';
 
   const metrics = computePlacementMetrics(
     bottle.bounds,
     bottle.tone,
     config,
     adjustment,
-    width / height,
+    canvasWidth / canvasHeight,
     transform.yawDeg
   );
   const g = getVesselGeometryPx(
     metrics.bounds,
     config.shoulderStyle,
-    width,
-    height,
+    canvasWidth,
+    canvasHeight,
     transform.yawDeg,
     transform.pitchDeg
   );
 
-  // 1. Studio backdrop, lighting effects, architectural podium & dynamic ground shadow
-  drawStudioBackdropAndFloorShadow(
-    ctx,
-    width,
-    height,
-    metrics.bounds,
-    config,
-    transparent,
-    options?.studioBgImg ?? null,
-    resScale
+  const tx = transform.posX * canvasWidth;
+  const ty = transform.posY * canvasHeight;
+  const rotRad = (clamp(transform.rotateDeg, -45, 45) * Math.PI) / 180;
+  const scaleZ = clamp(transform.posZ, 0.62, 1.3);
+  const elevationPx = Math.max(
+    0,
+    -ty + Math.abs(Math.sin(rotRad)) * g.bw * 0.42 + Math.max(0, 1 - scaleZ) * canvasHeight * 0.14
   );
 
-  // 2. Apply Bottle 3D Transform (X, Y, Z scale, Roll Rotation) around vessel center
+  if (options?.drawShadow !== false) {
+    drawBottleFloorShadow(
+      ctx,
+      g.cx + tx,
+      g.baseY + Math.max(0, ty * 0.35),
+      g.bw,
+      g.baseY - g.neckBottomY + g.bw * 0.45,
+      elevationPx,
+      scaleZ,
+      config,
+      transparent,
+      resScale
+    );
+  }
+
+  // Shallow studio mirror floor reflection below upright grounded bottle (with smooth vertical fade)
+  const refl = !transparent ? clamp(config.floorReflectivity ?? 0, 0, 0.5) : 0;
+  if (
+    refl > 0.01 &&
+    options?.drawFloorReflection !== false &&
+    Math.abs(rotRad) < 0.08 &&
+    elevationPx < g.bw * 0.14
+  ) {
+    const reflectFade = refl * (1 - elevationPx / (g.bw * 0.25));
+    const floorY = g.baseY + Math.max(0, ty * 0.35) + g.bw * 0.01;
+    const reflectH = Math.min(canvasHeight - floorY, g.bw * 0.65);
+    if (reflectFade > 0.01 && reflectH > 10) {
+      const refW = Math.max(16, Math.round(g.bw * 1.2 * scaleZ));
+      const refH = Math.max(12, Math.round(reflectH));
+      const refCanvas = document.createElement('canvas');
+      refCanvas.width = refW;
+      refCanvas.height = refH;
+      const rCtx = refCanvas.getContext('2d');
+      if (rCtx) {
+        rCtx.save();
+        rCtx.translate(refW * 0.5, 0);
+        rCtx.scale(scaleZ, -scaleZ * 0.62);
+        rCtx.translate(-g.cx, -g.baseY);
+        traceVesselPath(rCtx, g, config.shoulderStyle);
+        rCtx.clip();
+        drawCylinderMaterialPass(
+          rCtx,
+          g.left,
+          g.neckBottomY,
+          g.bw,
+          g.baseY + g.baseCurveDrop - g.neckBottomY,
+          bottle.bodyHex,
+          config.vesselMaterial,
+          config.vesselMaterial === 'architectural-glass',
+          g.shoulderY,
+          resScale,
+          Math.sin(g.yawRad),
+          g.pitchSin
+        );
+        rCtx.restore();
+
+        // Vertical fade-out mask into the studio floor
+        rCtx.save();
+        rCtx.globalCompositeOperation = 'destination-in';
+        const fadeGrad = rCtx.createLinearGradient(0, 0, 0, refH);
+        fadeGrad.addColorStop(0, 'rgba(255,255,255,0.85)');
+        fadeGrad.addColorStop(0.45, 'rgba(255,255,255,0.32)');
+        fadeGrad.addColorStop(1, 'rgba(255,255,255,0)');
+        rCtx.fillStyle = fadeGrad;
+        rCtx.fillRect(0, 0, refW, refH);
+        rCtx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = reflectFade * 0.65;
+        ctx.drawImage(refCanvas, g.cx + tx - refW * 0.5, floorY);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Apply 3D Transform (X, Y, Z scale, Roll Rotation) around vessel center
   const pivotX = g.cx;
   const pivotY = (g.neckBottomY + g.baseY) * 0.5;
-  const tx = transform.posX * width;
-  const ty = transform.posY * height;
-  const rotRad = (clamp(transform.rotateDeg, -45, 45) * Math.PI) / 180;
-  const scaleZ = clamp(transform.posZ, 0.65, 1.3);
 
   ctx.save();
   ctx.translate(pivotX + tx, pivotY + ty);
@@ -1636,15 +2350,23 @@ export function renderVesselToCanvas(
   ctx.scale(scaleZ, scaleZ);
   ctx.translate(-pivotX, -pivotY);
 
-  // 3. Closure / Cap / Sprayer
+  // Closure / Cap / Sprayer + Split Metallic Collar Accent
   const closureAppearance = resolveClosureAppearance(
     bottle,
     config.vesselMaterial,
     config.closureMaterial
   );
-  drawClosure(ctx, g, bottle.closureType, closureAppearance.hex, closureAppearance.material, resScale);
+  drawClosure(
+    ctx,
+    g,
+    bottle.closureType,
+    closureAppearance.hex,
+    closureAppearance.material,
+    config.collarAccent ?? 'match',
+    resScale
+  );
 
-  // 4. Vessel Body + Subtle Patterns + Cylindrical Shading Wrap
+  // Vessel Body + Glass Dip Tube + Subtle Patterns + Specular/Bounce Rim Lighting
   const lightShift = Math.sin(g.yawRad);
   ctx.save();
   traceVesselPath(ctx, g, config.shoulderStyle);
@@ -1662,13 +2384,15 @@ export function renderVesselToCanvas(
     g.shoulderY,
     resScale,
     lightShift,
-    g.pitchSin
+    g.pitchSin,
+    bottle.closureType,
+    g
   );
 
   drawVesselPatternOverlay(
     ctx,
     g,
-    config.patternMode ?? 'none',
+    patternMode,
     config.patternOpacity ?? 0.3,
     config.patternScale ?? 1,
     bottle.bodyHex,
@@ -1676,6 +2400,18 @@ export function renderVesselToCanvas(
     options?.patternImg ?? null,
     resScale
   );
+
+  // Environment bounce rim light along outer edges matching active studio backdrop palette
+  if (!transparent && options?.palette) {
+    const bounceRgb = hexToRgb(options.palette.bounceTint);
+    const bounceGrad = ctx.createLinearGradient(g.left, 0, g.right, 0);
+    bounceGrad.addColorStop(0, rgbStr(bounceRgb, 0.34));
+    bounceGrad.addColorStop(0.08, rgbStr(bounceRgb, 0));
+    bounceGrad.addColorStop(0.92, rgbStr(bounceRgb, 0));
+    bounceGrad.addColorStop(1, rgbStr(bounceRgb, 0.30));
+    ctx.fillStyle = bounceGrad;
+    ctx.fillRect(g.left, g.neckBottomY, g.bw, g.baseY + g.baseCurveDrop - g.neckBottomY);
+  }
 
   const shoulderBevelGrad = ctx.createLinearGradient(0, g.neckBottomY, 0, g.shoulderY + g.bw * 0.08);
   shoulderBevelGrad.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
@@ -1702,138 +2438,169 @@ export function renderVesselToCanvas(
   ctx.save();
   traceVesselPath(ctx, g, config.shoulderStyle);
   ctx.strokeStyle = transparent ? 'rgba(20, 22, 18, 0.11)' : 'rgba(20, 22, 18, 0.08)';
-  ctx.lineWidth = Math.max(1, width * 0.0014);
+  ctx.lineWidth = Math.max(1, canvasWidth * 0.0014);
   ctx.stroke();
   ctx.restore();
 
-  // 5. Branding (clipped lightly to vessel silhouette when yawed so ink never floats off edges)
+  // High-Res Cylindrical Ink Wrapping across curved bottle hemisphere
   if (config.enabled) {
     ctx.save();
     traceVesselPath(ctx, g, config.shoulderStyle);
     ctx.clip();
 
-    if (config.surfaceMode === 'matte-label') {
-      const lx = metrics.labelArea.x * width;
-      const ly = metrics.labelArea.y * height;
-      const lw = metrics.labelArea.width * width;
-      const lh = metrics.labelArea.height * height;
+    const labelTopPx = metrics.labelArea.y * canvasHeight;
+    const labelHeightPx = metrics.labelArea.height * canvasHeight;
+    const brandSupersample = clamp(Math.round(g.bw * 2.6), 440, 1800);
+    const brandCanvas = buildBrandStripCanvas(
+      bottle,
+      logoImg,
+      config,
+      adjustment,
+      metrics,
+      brandSupersample,
+      Math.round((brandSupersample * labelHeightPx) / Math.max(1, g.bw * 0.86)),
+      labelTopPx,
+      labelHeightPx,
+      canvasHeight
+    );
 
-      ctx.save();
-      const grad = ctx.createLinearGradient(lx, ly, lx + lw, ly);
-      grad.addColorStop(0, 'rgba(232, 227, 217, 0.94)');
-      grad.addColorStop(0.32, 'rgba(247, 244, 238, 0.97)');
-      grad.addColorStop(0.68, 'rgba(242, 238, 230, 0.96)');
-      grad.addColorStop(1, 'rgba(220, 214, 203, 0.93)');
+    const slices = computeCylinderWarpSlices(
+      g.cx,
+      g.bw * 0.5,
+      (60 * Math.PI) / 180,
+      transform.yawDeg,
+      transform.pitchDeg,
+      52
+    );
 
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.roundRect(lx, ly, lw, lh, 4 * resScale);
-      ctx.fill();
+    const baseOpacity =
+      config.brandFinish === 'blind-deboss' ? clamp(config.inkOpacity, 0.5, 0.92) : config.inkOpacity;
 
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.08)';
-      ctx.lineWidth = Math.max(1, resScale);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (config.showReusableText) {
-      drawReusableVerticalMark(
-        ctx,
-        config.reusableText,
-        bottle.tone,
-        config.vesselMaterial,
-        config.reusableFinish,
-        config.reusableIntensity,
-        metrics,
-        width,
-        height
-      );
-    }
-
-    if (logoImg) {
-      const logoRenderMaxW = Math.max(1400, Math.round(width * 0.65));
-      const tintedLogo = buildTintedLogoCanvas(logoImg, metrics.resolvedInkHex, logoRenderMaxW);
-      const dx = metrics.logoRect.x * width;
-      const dy = metrics.logoRect.y * height;
-      const dw = metrics.logoRect.width * width;
-      const dh = metrics.logoRect.height * height;
-
-      ctx.save();
-      ctx.globalAlpha = config.inkOpacity;
-      ctx.drawImage(tintedLogo, dx, dy, dw, dh);
-      ctx.restore();
-    }
-
-    if (config.showProductText) {
-      const titleFontPx = metrics.titleAnchor.fontSizeW * width;
-      const subtitleFontPx = metrics.subtitleAnchor.fontSizeW * width;
-      const titleCenterX = metrics.titleAnchor.centerX * width;
-      const titleTopPx = metrics.titleAnchor.topY * height;
-      const subtitleTopPx = metrics.subtitleAnchor.topY * height;
-
-      ctx.save();
-      ctx.globalAlpha = config.inkOpacity;
-      ctx.fillStyle = metrics.resolvedInkHex;
-      ctx.textBaseline = 'top';
-
-      ctx.font = `700 ${titleFontPx}px "Plus Jakarta Sans", sans-serif`;
-      drawSpacedText(
-        ctx,
-        bottle.productTitle,
-        titleCenterX,
-        titleTopPx,
-        titleFontPx * 0.03,
-        metrics.titleAnchor.maxWidthW * width
-      );
-
-      ctx.font = `500 ${subtitleFontPx}px "DM Sans", sans-serif`;
-      drawSpacedText(
-        ctx,
-        bottle.productSubtitle,
-        titleCenterX,
-        subtitleTopPx,
+    for (const sl of slices) {
+      if (!sl.visible) continue;
+      const sx = sl.srcNormX * brandCanvas.width;
+      const sw = Math.max(1, sl.srcNormW * brandCanvas.width);
+      ctx.globalAlpha = clamp(baseOpacity * sl.lightFactor, 0.18, 1);
+      ctx.drawImage(
+        brandCanvas,
+        sx,
         0,
-        metrics.subtitleAnchor.maxWidthW * width
+        sw,
+        brandCanvas.height,
+        sl.destX,
+        labelTopPx + sl.verticalArcY,
+        sl.destW + 0.45,
+        labelHeightPx
       );
-      ctx.restore();
     }
 
+    // Subtle softbox cylindrical gloss pass over inked surface
+    ctx.globalAlpha = 1;
+    const inkGloss = ctx.createLinearGradient(g.left, 0, g.right, 0);
+    inkGloss.addColorStop(0, 'rgba(10, 12, 10, 0.14)');
+    inkGloss.addColorStop(0.24, 'rgba(255, 255, 255, 0.12)');
+    inkGloss.addColorStop(0.55, 'rgba(255, 255, 255, 0)');
+    inkGloss.addColorStop(1, 'rgba(10, 12, 10, 0.16)');
+    ctx.fillStyle = inkGloss;
+    ctx.fillRect(g.left, labelTopPx, g.bw, labelHeightPx);
     ctx.restore();
   }
 
-  // 6. Optional Studio Alignment Guides
+  // Optional Studio Alignment Guides
   if (showGuides) {
     ctx.save();
     ctx.setLineDash([4 * resScale, 4 * resScale]);
     ctx.strokeStyle = 'rgba(31, 58, 40, 0.55)';
-    ctx.lineWidth = Math.max(1, width * 0.0014);
+    ctx.lineWidth = Math.max(1, canvasWidth * 0.0014);
 
     ctx.beginPath();
-    ctx.moveTo(metrics.bounds.centerX * width, height * 0.12);
-    ctx.lineTo(metrics.bounds.centerX * width, height * 0.92);
+    ctx.moveTo(metrics.bounds.centerX * canvasWidth, canvasHeight * 0.12);
+    ctx.lineTo(metrics.bounds.centerX * canvasWidth, canvasHeight * 0.92);
     ctx.stroke();
 
     ctx.strokeRect(
-      metrics.labelArea.x * width,
-      metrics.labelArea.y * height,
-      metrics.labelArea.width * width,
-      metrics.labelArea.height * height
+      metrics.labelArea.x * canvasWidth,
+      metrics.labelArea.y * canvasHeight,
+      metrics.labelArea.width * canvasWidth,
+      metrics.labelArea.height * canvasHeight
     );
 
     ctx.setLineDash([]);
     ctx.strokeStyle = 'rgba(155, 59, 43, 0.65)';
     ctx.beginPath();
-    ctx.moveTo(width * 0.14, metrics.lockupBottomY * height);
-    ctx.lineTo(width * 0.86, metrics.lockupBottomY * height);
+    ctx.moveTo(canvasWidth * 0.14, metrics.lockupBottomY * canvasHeight);
+    ctx.lineTo(canvasWidth * 0.86, metrics.lockupBottomY * canvasHeight);
     ctx.stroke();
 
     ctx.strokeStyle = 'rgba(31, 58, 40, 0.45)';
     ctx.beginPath();
-    ctx.moveTo(width * 0.14, metrics.bounds.shoulderY * height);
-    ctx.lineTo(width * 0.86, metrics.bounds.shoulderY * height);
+    ctx.moveTo(canvasWidth * 0.14, metrics.bounds.shoulderY * canvasHeight);
+    ctx.lineTo(canvasWidth * 0.86, metrics.bounds.shoulderY * canvasHeight);
     ctx.stroke();
     ctx.restore();
   }
 
   ctx.restore();
+  return { metrics, g };
+}
+
+export interface RenderVesselOptions {
+  transparent?: boolean;
+  patternImg?: HTMLImageElement | null;
+  studioBgImg?: HTMLImageElement | null;
+  override?: BottleOverride;
+}
+
+export function renderVesselToCanvas(
+  canvas: HTMLCanvasElement,
+  bottle: BottleVariant,
+  logoImg: HTMLImageElement | null,
+  config: BrandConfig,
+  adjustment: BottleAdjustment = DEFAULT_ADJUSTMENT,
+  showGuides = false,
+  options?: RenderVesselOptions
+): void {
+  const width = canvas.width;
+  const height = canvas.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const resScale = width / 896;
+  const transparent = options?.transparent ?? config.exportBackground === 'transparent';
+
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  const bounds = computeParametricBounds(config.heightMm, config.widthMm);
+  const cx = bounds.centerX * width;
+  const bw = bounds.bodyWidth * width;
+  const baseY = bounds.baseY * height;
+  const horizonY = (bounds.baseY - 0.045) * height;
+  const podiumW = Math.max(bw * 2.1, width * 0.56);
+  const podiumDepth = bw * 0.16;
+
+  const palette = renderStudioEnvironment(
+    ctx,
+    width,
+    height,
+    horizonY,
+    cx,
+    baseY,
+    podiumW,
+    podiumDepth,
+    config,
+    transparent,
+    options?.studioBgImg ?? null,
+    resScale
+  );
+
+  drawBottleAndBranding(ctx, width, height, bottle, logoImg, config, adjustment, showGuides, {
+    transparent,
+    patternImg: options?.patternImg,
+    override: options?.override,
+    palette,
+    drawShadow: true,
+    drawFloorReflection: true,
+  });
 }
