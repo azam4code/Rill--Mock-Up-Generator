@@ -103,8 +103,7 @@ export default function App() {
         setIsCustomLogo(true);
         setConfig((prev) => ({ ...prev, logoAspectRatio: ratio, enabled: true }));
       } catch {
-        setLogoSrc(dataUrl);
-        setIsCustomLogo(true);
+        // Ignore corrupted or un-decodable uploaded image files so current logo stays intact
       }
     };
     reader.readAsDataURL(file);
@@ -330,8 +329,7 @@ export default function App() {
   const activeHeroSceneUrl =
     heroConfig.sceneId === 'custom' && customHeroBgSrc
       ? customHeroBgSrc
-      : (HERO_SCENE_PRESETS.find((s) => s.id === heroConfig.sceneId)?.imageUrl ??
-        HERO_SCENE_PRESETS[0].imageUrl);
+      : (HERO_SCENE_PRESETS.find((s) => s.id === heroConfig.sceneId)?.imageUrl ?? '');
 
   const handlePatchHeroConfig = useCallback((patch: Partial<HeroStageConfig>) => {
     setHeroConfig((prev) => ({ ...prev, ...patch }));
@@ -565,6 +563,9 @@ export default function App() {
             overrides={bottleOverrides}
             showGuides={showGuides}
             onToggleGuides={() => setShowGuides((g) => !g)}
+            onToggleShadow={() =>
+              handlePatchConfig({ studioShadowEnabled: !config.studioShadowEnabled })
+            }
             downloadingId={downloadingId}
             onDownloadSingle={handleDownloadSingle}
             groupPlacements={groupPlacements}

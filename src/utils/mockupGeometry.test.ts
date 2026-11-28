@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOTTLE_VARIANTS } from '../data/bottles';
 import {
+  applyWheelDeltaToZoomScale,
   buildGroupPlacements,
+  cameraDistanceToZoomScale,
   computeCylinderWarpSlices,
   computeParametricBounds,
+  computePhysicalLabelLayout,
   computePlacementMetrics,
   createCustomBottle,
   DEFAULT_ADJUSTMENT,
@@ -13,9 +16,13 @@ import {
   EXPORT_DIMENSIONS,
   GROUP_EXPORT_DIMENSIONS,
   inferBottleTone,
+  isDrawableImageSource,
   resolveInkStyle,
+  shouldUseAnonymousCors,
   sortPlacementsByDepth,
+  STAGE_ZOOM_LIMITS,
   STUDIO_LOOK_PRESETS,
+  zoomScaleToCameraDistance,
 } from './mockupGeometry';
 
 test('adaptive ink selects deep forest on light bottles and warm stone on forest bottle', () => {
@@ -165,3 +172,129 @@ test('group placements build valid hero trio & editorial lineup sorted back-to-f
   }
   assert.ok(STUDIO_LOOK_PRESETS.length >= 5);
 });
+
+test('physical label lockup stays millimeter-identical when bottle heightMm changes from 160 to 250', () => {
+  const shortCfg = { ...DEFAULT_BRAND_CONFIG, heightMm: 160, widthMm: 68 };
+  const tallCfg = { ...DEFAULT_BRAND_CONFIG, heightMm: 250, widthMm: 68 };
+
+  const shortPhys = computePhysicalLabelLayout('cream', shortCfg);
+  const tallPhys = computePhysicalLabelLayout('cream', tallCfg);
+
+  assert.equal(shortPhys.logoWMm, tallPhys.logoWMm);
+  assert.equal(shortPhys.logoHMm, tallPhys.logoHMm);
+  assert.equal(shortPhys.titleFontMm, tallPhys.titleFontMm);
+  assert.equal(shortPhys.subtitleFontMm, tallPhys.subtitleFontMm);
+  assert.equal(shortPhys.lockupBottomFromTorsoBottomMm, tallPhys.lockupBottomFromTorsoBottomMm);
+  assert.ok(tallPhys.torsoHeightMm > shortPhys.torsoHeightMm + 80);
+  assert.ok(
+    tallPhys.reusableCenterFromTorsoBottomMm > shortPhys.reusableCenterFromTorsoBottomMm,
+    'taller torso gives vertical REUSABLE mark generous upper room without shrinking logo'
+  );
+});
+
+test('physical label lockup scales proportionally when bottle diameter widthMm widens', () => {
+  const narrow = computePhysicalLabelLayout('sage', { ...DEFAULT_BRAND_CONFIG, widthMm: 56 });
+  const wide = computePhysicalLabelLayout('sage', { ...DEFAULT_BRAND_CONFIG, widthMm: 84 });
+
+  assert.ok(wide.logoWMm > narrow.logoWMm);
+  assert.ok(wide.titleFontMm > narrow.titleFontMm);
+  assert.ok(wide.frontArcMm > wide.logoWMm);
+});
+
+test('8K export resolution, 6 bottle silhouettes, studioShadowEnabled, and Cupertino Vertical preset are configured', () => {
+  assert.equal(EXPORT_DIMENSIONS['8k'].width, 5376);
+  assert.equal(EXPORT_DIMENSIONS['8k'].height, 7200);
+  assert.equal(GROUP_EXPORT_DIMENSIONS['8k'].width, 6144);
+  assert.equal(GROUP_EXPORT_DIMENSIONS['8k'].height, 3840);
+  assert.equal(DEFAULT_BRAND_CONFIG.studioShadowEnabled, true);
+  assert.equal(DEFAULT_BRAND_CONFIG.vesselSilhouette, 'atelier-taper');
+  assert.equal(DEFAULT_BRAND_CONFIG.logoRotationDeg, 0);
+  assert.equal(DEFAULT_BRAND_CONFIG.textScale, 1.0);
+
+  const cupertino = STUDIO_LOOK_PRESETS.find((p) => p.id === 'cupertino-vertical');
+  assert.ok(cupertino, 'cupertino-vertical preset should exist');
+  assert.equal(cupertino.patch.vesselSilhouette, 'cupertino-monolith');
+  assert.equal(cupertino.patch.labelLayout, 'iconic-vertical');
+  assert.equal(cupertino.patch.logoRotationDeg, -90);
+  assert.equal(cupertino.patch.closureMaterial, 'deep-forest');
+});
+
+test('stage zoom distance and scale convert bidirectionally with safe macro clamping', () => {
+  for (const mode of ['single', 'group'] as const) {
+    assert.equal(
+      zoomScaleToCameraDistance(1.0, mode),
+      STAGE_ZOOM_LIMITS[mode].baseDist
+    );
+    for (const scale of [0.6, 1.0, 2.2, 4.5, 6.0]) {
+      const dist = zoomScaleToCameraDistance(scale, mode);
+      const back = cameraDistanceToZoomScale(dist, mode);
+      assert.ok(Math.abs(back - scale) <= 0.02, `expected ${back} close to ${scale} in ${mode}`);
+      assert.ok(dist >= STAGE_ZOOM_LIMITS[mode].minDist);
+      assert.ok(dist <= STAGE_ZOOM_LIMITS[mode].maxDist);
+    }
+    assert.equal(
+      cameraDistanceToZoomScale(0.05, mode),
+      STAGE_ZOOM_LIMITS.maxScale
+    );
+    assert.equal(
+      cameraDistanceToZoomScale(50, mode),
+      STAGE_ZOOM_LIMITS.minScale
+    );
+  }
+});
+
+test('wheel delta zoom zooms in on scroll up, zooms out on scroll down, and respects range limits', () => {
+  const zoomedIn = applyWheelDeltaToZoomScale(1.0, -240);
+  assert.ok(zoomedIn > 1.3, 'negative wheel delta zooms in closer');
+
+  const zoomedOut = applyWheelDeltaToZoomScale(2.5, 240);
+  assert.ok(zoomedOut < 2.0, 'positive wheel delta zooms back out');
+
+  assert.equal(applyWheelDeltaToZoomScale(5.8, -1000), STAGE_ZOOM_LIMITS.maxScale);
+  assert.equal(applyWheelDeltaToZoomScale(0.7, 1000), STAGE_ZOOM_LIMITS.minScale);
+});
+
+test('isDrawableImageSource rejects broken, incomplete, zero-dimension, and nullish images', () => {
+  assert.equal(isDrawableImageSource(null), false);
+  assert.equal(isDrawableImageSource(undefined), false);
+  assert.equal(
+    isDrawableImageSource({ complete: false, naturalWidth: 2880, naturalHeight: 1728 }),
+    false
+  );
+  assert.equal(
+    isDrawableImageSource({ complete: true, naturalWidth: 0, naturalHeight: 0 }),
+    false
+  );
+  assert.equal(
+    isDrawableImageSource({ complete: true, naturalWidth: 400, naturalHeight: 0 }),
+    false
+  );
+  assert.equal(
+    isDrawableImageSource({ complete: true, naturalWidth: 2880, naturalHeight: 1728 }),
+    true
+  );
+  assert.equal(isDrawableImageSource({ width: 0, height: 100 }), false);
+  assert.equal(isDrawableImageSource({ width: 640, height: 480 }), true);
+});
+
+test('shouldUseAnonymousCors skips same-origin, relative, data, and blob URLs', () => {
+  assert.equal(
+    shouldUseAnonymousCors('/assets/aistudio/Frame_3_c6c1b9ff.png', 'https://ais-dev.run.app'),
+    false
+  );
+  assert.equal(shouldUseAnonymousCors('data:image/png;base64,AAAA', 'https://ais-dev.run.app'), false);
+  assert.equal(
+    shouldUseAnonymousCors('blob:https://ais-dev.run.app/123', 'https://ais-dev.run.app'),
+    false
+  );
+  assert.equal(
+    shouldUseAnonymousCors('https://ais-dev.run.app/assets/logo.png', 'https://ais-dev.run.app'),
+    false
+  );
+  assert.equal(
+    shouldUseAnonymousCors('https://cdn.example.com/logo.png', 'https://ais-dev.run.app'),
+    true
+  );
+  assert.equal(shouldUseAnonymousCors('   ', 'https://ais-dev.run.app'), false);
+});
+

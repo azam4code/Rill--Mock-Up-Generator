@@ -1018,7 +1018,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             aria-label="Export resolution"
             className="inline-flex items-center rounded-md bg-[#ECEAE3] p-0.5"
           >
-            {(['6k', '4k', '2k'] as const).map((res) => (
+            {(['8k', '6k', '4k', '2k'] as const).map((res) => (
               <button
                 key={res}
                 type="button"

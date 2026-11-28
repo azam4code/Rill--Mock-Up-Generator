@@ -2,9 +2,7 @@ import type { BottleVariant } from '../data/bottles';
 import { HERO_SCENE_PRESETS } from '../data/heroScenes';
 import {
   clamp,
-  computeParametricBounds,
-  DEFAULT_ADJUSTMENT,
-  DEFAULT_TRANSFORM,
+  isDrawableImageSource,
   type BottleAdjustment,
   type BottleOverride,
   type BrandConfig,
@@ -15,12 +13,7 @@ import {
   inpaintRgbaWithMask,
   type HeroStageConfig,
 } from './heroSocialMath';
-import {
-  drawBottleAndBranding,
-  drawBottleFloorShadow,
-  resolveBackdropPalette,
-  type BackdropPalette,
-} from './vesselRenderer';
+import { threeSnapshotEngine } from './threeStudioEngine';
 
 export interface RenderHeroSceneOptions {
   transparent?: boolean;
@@ -28,19 +21,6 @@ export interface RenderHeroSceneOptions {
   patternImg?: HTMLImageElement | null;
   isExport?: boolean;
   showSafeGuides?: boolean;
-}
-
-function getHeroBouncePalette(sceneId: string, bgTheme: 'dark' | 'light'): BackdropPalette {
-  if (sceneId === 'basalt-spa' || bgTheme === 'light') {
-    return resolveBackdropPalette('obsidian', '#222422');
-  }
-  if (sceneId === 'bathroom-travertine' || sceneId === 'limestone-terrace') {
-    return resolveBackdropPalette('limestone', '#D4C7B2');
-  }
-  if (sceneId === 'oak-shelf') {
-    return resolveBackdropPalette('two-tone', '#DDD4C3');
-  }
-  return resolveBackdropPalette('minimal', '#F0ECE4');
 }
 
 function drawHeroTypographyOverlay(
@@ -198,7 +178,6 @@ export function renderHeroSceneToCanvas(
 
   const transparent = options?.transparent ?? false;
   const isExport = options?.isExport ?? false;
-  const minSide = Math.min(width, height);
   const resScale = width / 1600;
 
   ctx.clearRect(0, 0, width, height);
@@ -206,150 +185,123 @@ export function renderHeroSceneToCanvas(
   ctx.imageSmoothingQuality = 'high';
 
   const bgSource = options?.bgSource ?? null;
-
-  // 1. Interior / Reference Photo Background Layer with Zoom, Pan, Bokeh Blur & Warmth Match
-  if (!transparent) {
-    if (bgSource) {
-      const srcW =
-        bgSource instanceof HTMLImageElement ? bgSource.naturalWidth : bgSource.width;
-      const srcH =
-        bgSource instanceof HTMLImageElement ? bgSource.naturalHeight : bgSource.height;
-      const crop = computeCoverCropRect(
-        srcW,
-        srcH,
-        width,
-        height,
-        heroConfig.bgZoom,
-        heroConfig.bgPanX,
-        heroConfig.bgPanY
-      );
-
-      ctx.save();
-      const filters: string[] = [];
-      if (heroConfig.bgBlurPx > 0.2) {
-        filters.push(`blur(${(heroConfig.bgBlurPx * (width / 1200)).toFixed(1)}px)`);
-      }
-      if (Math.abs(heroConfig.sceneExposure - 1) > 0.01) {
-        filters.push(`brightness(${heroConfig.sceneExposure.toFixed(2)})`);
-      }
-      if (filters.length > 0 && typeof ctx.filter === 'string') {
-        ctx.filter = filters.join(' ');
-      }
-      // Slight bleed when blurred so frame edges stay solid without dark halos
-      const blurPad = heroConfig.bgBlurPx > 0.2 ? Math.round(heroConfig.bgBlurPx * (width / 600)) : 0;
-      ctx.drawImage(
-        bgSource,
-        crop.sx,
-        crop.sy,
-        crop.sw,
-        crop.sh,
-        -blurPad,
-        -blurPad,
-        width + blurPad * 2,
-        height + blurPad * 2
-      );
-      ctx.restore();
-
-      // Atmospheric warmth / cool daylight balance
-      if (Math.abs(heroConfig.sceneWarmth) > 1) {
-        ctx.save();
-        if (heroConfig.sceneWarmth > 0) {
-          ctx.fillStyle = `rgba(255, 198, 128, ${clamp(heroConfig.sceneWarmth / 260, 0, 0.16)})`;
-        } else {
-          ctx.fillStyle = `rgba(170, 208, 255, ${clamp(-heroConfig.sceneWarmth / 260, 0, 0.16)})`;
-        }
-        ctx.fillRect(0, 0, width, height);
-        ctx.restore();
-      }
-    } else {
-      // Clean fallback architectural neutral cyclorama while scene image loads
-      const preset = HERO_SCENE_PRESETS.find((p) => p.id === heroConfig.sceneId);
-      const grad = ctx.createLinearGradient(0, 0, 0, height);
-      grad.addColorStop(0, preset?.id === 'basalt-spa' ? '#2B2D2C' : '#EFECE5');
-      grad.addColorStop(1, preset?.id === 'basalt-spa' ? '#1B1D1C' : '#DDD6C9');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-    }
-  }
-
-  // 2. Calibrate bottle size relative to framing (works cleanly for 16:9, 21:9, 4:5, 1:1, 9:16)
   const instances = computeHeroBottleInstances(bottles, selectedBottleId, heroConfig);
-  const bounds = computeParametricBounds(brandConfig.heightMm, brandConfig.widthMm);
-  const cellH = minSide * 0.96 * clamp(heroConfig.bottleScale, 0.4, 1.45);
-  const cellW = cellH * (896 / 1200);
-  const bw = bounds.bodyWidth * cellW;
-  const bodyH = (bounds.baseY - bounds.shoulderY) * cellH + bw * 0.45;
   const sharedFloorY = height * clamp(heroConfig.floorY, 0.5, 0.96);
+  const preset = HERO_SCENE_PRESETS.find((p) => p.id === heroConfig.sceneId);
 
-  const syncedBrandConfig: BrandConfig = {
-    ...brandConfig,
-    studioShadowIntensity: heroConfig.shadowIntensity,
-    studioLightAngleDeg: heroConfig.lightAngleDeg,
-    floorReflectivity: heroConfig.floorReflectivity,
-    studioShadowStyle:
-      Math.abs(heroConfig.lightAngleDeg) >= 32 ? 'long-sun' : 'editorial-cast',
-  };
-  const bouncePalette = getHeroBouncePalette(heroConfig.sceneId, heroConfig.heroOverlayTheme);
-
-  // 3. Floor Shadows on Countertop Plane
-  for (const inst of instances) {
-    const zScale = clamp(inst.zScale, 0.65, 1.2);
-    const centerX = inst.x * width;
-    const floorOffsetPx = inst.y * minSide;
-    const rotRad = (clamp(inst.rotateDeg, -35, 35) * Math.PI) / 180;
-    const elevationPx = Math.max(
-      0,
-      -floorOffsetPx + Math.abs(Math.sin(rotRad)) * bw * 0.35 + (1 - zScale) * bw * 0.2
+  if (preset?.threeSceneKind && !transparent) {
+    // Native 3D WebGL architectural room (countertop, backsplash, millwork, props + grounded 3D bottles)
+    threeSnapshotEngine.renderHero3DSceneToCanvas(
+      canvas,
+      preset.threeSceneKind,
+      instances,
+      logoImg,
+      options?.patternImg ?? null,
+      brandConfig,
+      heroConfig,
+      adjustments,
+      overrides,
+      isExport ? 16 : 11
     );
-    const shadowFloorY = sharedFloorY + Math.max(0, floorOffsetPx * 0.35);
 
-    drawBottleFloorShadow(
-      ctx,
-      centerX,
-      shadowFloorY,
-      bw * zScale,
-      bodyH * zScale,
-      elevationPx,
-      1,
-      syncedBrandConfig,
-      transparent,
-      (cellW / 896) * 1.15 * zScale
+    if (Math.abs(heroConfig.sceneWarmth) > 1) {
+      ctx.save();
+      if (heroConfig.sceneWarmth > 0) {
+        ctx.fillStyle = `rgba(255, 198, 128, ${clamp(heroConfig.sceneWarmth / 320, 0, 0.12)})`;
+      } else {
+        ctx.fillStyle = `rgba(170, 208, 255, ${clamp(-heroConfig.sceneWarmth / 320, 0, 0.12)})`;
+      }
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+  } else {
+    // 1. Interior / Reference Photo Background Layer with Zoom, Pan, Bokeh Blur & Warmth Match
+    if (!transparent) {
+      let drewBg = false;
+      if (isDrawableImageSource(bgSource)) {
+        const srcW =
+          bgSource instanceof HTMLImageElement ? bgSource.naturalWidth : bgSource.width;
+        const srcH =
+          bgSource instanceof HTMLImageElement ? bgSource.naturalHeight : bgSource.height;
+        const crop = computeCoverCropRect(
+          srcW,
+          srcH,
+          width,
+          height,
+          heroConfig.bgZoom,
+          heroConfig.bgPanX,
+          heroConfig.bgPanY
+        );
+
+        ctx.save();
+        try {
+          const filters: string[] = [];
+          if (heroConfig.bgBlurPx > 0.2) {
+            filters.push(`blur(${(heroConfig.bgBlurPx * (width / 1200)).toFixed(1)}px)`);
+          }
+          if (Math.abs(heroConfig.sceneExposure - 1) > 0.01) {
+            filters.push(`brightness(${heroConfig.sceneExposure.toFixed(2)})`);
+          }
+          if (filters.length > 0 && typeof ctx.filter === 'string') {
+            ctx.filter = filters.join(' ');
+          }
+          // Slight bleed when blurred so frame edges stay solid without dark halos
+          const blurPad =
+            heroConfig.bgBlurPx > 0.2 ? Math.round(heroConfig.bgBlurPx * (width / 600)) : 0;
+          ctx.drawImage(
+            bgSource,
+            crop.sx,
+            crop.sy,
+            crop.sw,
+            crop.sh,
+            -blurPad,
+            -blurPad,
+            width + blurPad * 2,
+            height + blurPad * 2
+          );
+          drewBg = true;
+        } catch {
+          drewBg = false;
+        } finally {
+          ctx.restore();
+        }
+
+        // Atmospheric warmth / cool daylight balance
+        if (drewBg && Math.abs(heroConfig.sceneWarmth) > 1) {
+          ctx.save();
+          if (heroConfig.sceneWarmth > 0) {
+            ctx.fillStyle = `rgba(255, 198, 128, ${clamp(heroConfig.sceneWarmth / 260, 0, 0.16)})`;
+          } else {
+            ctx.fillStyle = `rgba(170, 208, 255, ${clamp(-heroConfig.sceneWarmth / 260, 0, 0.16)})`;
+          }
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+        }
+      }
+      if (!drewBg) {
+        // Clean fallback architectural neutral cyclorama while scene image loads
+        const grad = ctx.createLinearGradient(0, 0, 0, height);
+        grad.addColorStop(0, preset?.id === 'basalt-spa' ? '#2B2D2C' : '#EFECE5');
+        grad.addColorStop(1, preset?.id === 'basalt-spa' ? '#1B1D1C' : '#DDD6C9');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+      }
+    }
+
+    // 2. Render 3D Bottle Ensemble + Contact/Cast Shadows via shared WebGL Three.js engine
+    const threeBottlesCanvas = threeSnapshotEngine.renderHeroBottlesToCanvas(
+      width,
+      height,
+      instances,
+      logoImg,
+      options?.patternImg ?? null,
+      brandConfig,
+      heroConfig,
+      adjustments,
+      overrides,
+      isExport ? 14 : 9
     );
-  }
-
-  // 4. Depth-Sorted Photorealistic Vessels Grounded on Countertop
-  for (const inst of instances) {
-    const adj = adjustments[inst.bottle.id] ?? DEFAULT_ADJUSTMENT;
-    const override = overrides[inst.bottle.id];
-    const zScale = clamp(inst.zScale, 0.65, 1.2);
-    const screenX = inst.x * width;
-    const screenFloorY = sharedFloorY + inst.y * minSide;
-
-    const localConfig: BrandConfig = {
-      ...syncedBrandConfig,
-      transform: {
-        ...DEFAULT_TRANSFORM,
-        rotateDeg: inst.rotateDeg,
-        yawDeg: inst.yawDeg,
-        pitchDeg: heroConfig.pitchDeg,
-      },
-    };
-
-    ctx.save();
-    ctx.translate(screenX, screenFloorY);
-    ctx.scale(zScale, zScale);
-    ctx.translate(-cellW * 0.5, -cellH * bounds.baseY);
-
-    drawBottleAndBranding(ctx, cellW, cellH, inst.bottle, logoImg, localConfig, adj, false, {
-      transparent,
-      patternImg: options?.patternImg,
-      override: override ? { ...override, useCustomPose: false } : undefined,
-      palette: bouncePalette,
-      drawShadow: false,
-      drawFloorReflection: inst.y >= -0.025 && heroConfig.floorReflectivity > 0.01,
-    });
-
-    ctx.restore();
+    ctx.drawImage(threeBottlesCanvas, 0, 0, width, height);
   }
 
   // 5. Optional Editorial Website Hero Copy Overlay

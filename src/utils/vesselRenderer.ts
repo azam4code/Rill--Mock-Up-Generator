@@ -6,11 +6,14 @@ import {
   computePlacementMetrics,
   DEFAULT_ADJUSTMENT,
   DEFAULT_TRANSFORM,
+  isDrawableImageSource,
+  shouldUseAnonymousCors,
   type BottleAdjustment,
   type BottleOverride,
   type BottlePatternMode,
   type BrandConfig,
   type BrandFinish,
+  type CinematicLightingPreset,
   type ClosureMaterialMode,
   type CollarAccent,
   type PlacementMetrics,
@@ -74,11 +77,56 @@ function adjustLightness(c: Rgb, factor: number): Rgb {
 
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
+    const trimmed = src?.trim() ?? '';
+    if (!trimmed) {
+      reject(new Error('Image source is empty'));
+      return;
+    }
+
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
-    img.src = src;
+    const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    if (shouldUseAnonymousCors(trimmed, origin)) {
+      img.crossOrigin = 'anonymous';
+    }
+
+    let settled = false;
+    const finalize = async () => {
+      if (settled) return;
+      if (!isDrawableImageSource(img)) {
+        settled = true;
+        reject(new Error(`Image loaded in broken state: ${trimmed}`));
+        return;
+      }
+      if (typeof img.decode === 'function') {
+        try {
+          await img.decode();
+        } catch {
+          settled = true;
+          reject(new Error(`Image failed to decode: ${trimmed}`));
+          return;
+        }
+      }
+      if (!isDrawableImageSource(img)) {
+        settled = true;
+        reject(new Error(`Image decoded in broken state: ${trimmed}`));
+        return;
+      }
+      settled = true;
+      resolve(img);
+    };
+
+    img.onload = () => {
+      void finalize();
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`Failed to load image: ${trimmed}`));
+    };
+    img.src = trimmed;
+    if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      void finalize();
+    }
   });
 }
 
@@ -267,7 +315,11 @@ export function buildTintedLogoCanvas(
   logoImg: HTMLImageElement,
   hex: string,
   maxWidth = 1400
-): HTMLCanvasElement {
+): HTMLCanvasElement | null {
+  if (!isDrawableImageSource(logoImg)) {
+    return null;
+  }
+
   const key = `${logoImg.src}::${hex}::${maxWidth}`;
   const cached = tintedLogoCache.get(key);
   if (cached) return cached;
@@ -280,10 +332,15 @@ export function buildTintedLogoCanvas(
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
+  if (!ctx) return null;
 
-  ctx.drawImage(logoImg, 0, 0, w, h);
-  const imgData = ctx.getImageData(0, 0, w, h);
+  let imgData: ImageData;
+  try {
+    ctx.drawImage(logoImg, 0, 0, w, h);
+    imgData = ctx.getImageData(0, 0, w, h);
+  } catch {
+    return null;
+  }
   const data = imgData.data;
 
   let hasTransparency = false;
@@ -331,6 +388,9 @@ export function buildTintedLogoCanvas(
 export async function getTintedLogoDataUrl(logoSrc: string, hex: string): Promise<string> {
   const img = await loadImage(logoSrc);
   const canvas = buildTintedLogoCanvas(img, hex, 1200);
+  if (!canvas) {
+    throw new Error(`Unable to tint logo image: ${logoSrc}`);
+  }
   return canvas.toDataURL('image/png');
 }
 
@@ -348,11 +408,13 @@ export interface BackdropPalette {
 
 export function resolveBackdropPalette(
   preset: StudioBackdropPreset,
-  customHex: string
+  customHex: string,
+  cinematicPreset?: CinematicLightingPreset
 ): BackdropPalette {
+  let basePalette: BackdropPalette;
   switch (preset) {
     case 'two-tone':
-      return {
+      basePalette = {
         wallTop: '#EAE3D6',
         wallHorizon: '#DDD4C3',
         floorNear: '#C8B9A2',
@@ -363,8 +425,9 @@ export function resolveBackdropPalette(
         bounceTint: '#DFD2BC',
         isDark: false,
       };
+      break;
     case 'limestone':
-      return {
+      basePalette = {
         wallTop: '#E5DCCD',
         wallHorizon: '#D4C7B2',
         floorNear: '#C5B69D',
@@ -375,8 +438,9 @@ export function resolveBackdropPalette(
         bounceTint: '#E6D6BC',
         isDark: false,
       };
+      break;
     case 'slate-plinth':
-      return {
+      basePalette = {
         wallTop: '#E4E7EA',
         wallHorizon: '#D4D8DD',
         floorNear: '#C3C8CE',
@@ -387,8 +451,9 @@ export function resolveBackdropPalette(
         bounceTint: '#DCE4EE',
         isDark: false,
       };
+      break;
     case 'botanical-olive':
-      return {
+      basePalette = {
         wallTop: '#C5CCB8',
         wallHorizon: '#B2BBA4',
         floorNear: '#C9C4B4',
@@ -399,8 +464,9 @@ export function resolveBackdropPalette(
         bounceTint: '#C8D3B8',
         isDark: false,
       };
+      break;
     case 'obsidian':
-      return {
+      basePalette = {
         wallTop: '#2E312F',
         wallHorizon: '#1D1F1E',
         floorNear: '#161817',
@@ -411,10 +477,11 @@ export function resolveBackdropPalette(
         bounceTint: '#8FA396',
         isDark: true,
       };
+      break;
     case 'custom': {
       const base = hexToRgb(customHex);
       const lum = (0.299 * base.r + 0.587 * base.g + 0.114 * base.b) / 255;
-      return {
+      basePalette = {
         wallTop: rgbStr(adjustLightness(base, 0.12)),
         wallHorizon: rgbStr(base),
         floorNear: rgbStr(adjustLightness(base, -0.14)),
@@ -425,10 +492,11 @@ export function resolveBackdropPalette(
         bounceTint: rgbStr(adjustLightness(base, 0.18)),
         isDark: lum < 0.32,
       };
+      break;
     }
     case 'minimal':
     default:
-      return {
+      basePalette = {
         wallTop: '#F5F4F0',
         wallHorizon: '#EEEDE8',
         floorNear: '#EAE9E3',
@@ -439,7 +507,50 @@ export function resolveBackdropPalette(
         bounceTint: '#F4F1E8',
         isDark: false,
       };
+      break;
   }
+
+  if (cinematicPreset === 'nordic-morning') {
+    return {
+      wallTop: '#E6EEF4',
+      wallHorizon: '#D6E2EC',
+      floorNear: '#C0D2E0',
+      floorFront: '#D0DFEE',
+      horizonSharpness: 0.72,
+      plinthColor: '#C8D6E4',
+      plinthEdge: '#9AB4C8',
+      bounceTint: '#E2EAF2',
+      isDark: false,
+    };
+  }
+  if (cinematicPreset === 'tokyo-moody') {
+    return {
+      wallTop: '#1E2824',
+      wallHorizon: '#141C18',
+      floorNear: '#0E1412',
+      floorFront: '#18201C',
+      horizonSharpness: 0.84,
+      plinthColor: '#1A2420',
+      plinthEdge: '#0A0F0D',
+      bounceTint: '#58A892',
+      isDark: true,
+    };
+  }
+  if (cinematicPreset === 'california-golden') {
+    return {
+      wallTop: '#F4EAD8',
+      wallHorizon: '#E8D6B8',
+      floorNear: '#D2B894',
+      floorFront: '#E0CCAB',
+      horizonSharpness: 0.65,
+      plinthColor: '#E2CEB0',
+      plinthEdge: '#B89B72',
+      bounceTint: '#F6E4C4',
+      isDark: false,
+    };
+  }
+
+  return basePalette;
 }
 
 function drawArchitecturalPodium(
@@ -748,7 +859,8 @@ export function renderStudioEnvironment(
   const palette = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
   if (transparent) return palette;
 
-  if (config.studioBackdrop === 'custom' && studioBgImg) {
+  let drewCustomBg = false;
+  if (config.studioBackdrop === 'custom' && isDrawableImageSource(studioBgImg)) {
     const imgRatio = studioBgImg.naturalWidth / Math.max(1, studioBgImg.naturalHeight);
     const canvasRatio = w / h;
     let drawW = w;
@@ -762,8 +874,14 @@ export function renderStudioEnvironment(
       drawH = w / imgRatio;
       dy = (h - drawH) / 2;
     }
-    ctx.drawImage(studioBgImg, dx, dy, drawW, drawH);
-  } else {
+    try {
+      ctx.drawImage(studioBgImg, dx, dy, drawW, drawH);
+      drewCustomBg = true;
+    } catch {
+      drewCustomBg = false;
+    }
+  }
+  if (!drewCustomBg) {
     const wallGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
     wallGrad.addColorStop(0, palette.wallTop);
     wallGrad.addColorStop(1, palette.wallHorizon);
@@ -1388,17 +1506,21 @@ function drawVesselPatternOverlay(
       ctx.arc(dx - r * 0.28, dy - r * 0.34, Math.max(0.8, r * 0.22), 0, Math.PI * 2);
       ctx.fill();
     }
-  } else if (patternMode === 'custom' && patternImg && patternImg.naturalWidth > 0) {
-    const pat = ctx.createPattern(patternImg, 'repeat');
-    if (pat) {
-      const targetTileW = g.bw * 0.65 * pScale;
-      const scaleFactor = targetTileW / patternImg.naturalWidth;
-      if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
-        pat.setTransform(new DOMMatrix().translate(g.left, bodyTop).scale(scaleFactor, scaleFactor));
+  } else if (patternMode === 'custom' && isDrawableImageSource(patternImg)) {
+    try {
+      const pat = ctx.createPattern(patternImg, 'repeat');
+      if (pat) {
+        const targetTileW = g.bw * 0.65 * pScale;
+        const scaleFactor = targetTileW / patternImg.naturalWidth;
+        if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
+          pat.setTransform(new DOMMatrix().translate(g.left, bodyTop).scale(scaleFactor, scaleFactor));
+        }
+        ctx.globalAlpha = strength;
+        ctx.fillStyle = pat;
+        ctx.fillRect(g.left, top, g.bw, totalH);
       }
-      ctx.globalAlpha = strength;
-      ctx.fillStyle = pat;
-      ctx.fillRect(g.left, top, g.bw, totalH);
+    } catch {
+      // Skip unreadable custom pattern image cleanly
     }
   }
 
@@ -1982,7 +2104,9 @@ function buildBrandStripCanvas(
   const adjY = -adjustment.offsetY * stripH * 0.45;
   const scaleMult = adjustment.scaleMultiplier;
   const logoMaxW = Math.max(1200, Math.round(stripW * 1.4));
-  const tintedLogo = logoImg ? buildTintedLogoCanvas(logoImg, inkHex, logoMaxW) : null;
+  const tintedLogo = isDrawableImageSource(logoImg)
+    ? buildTintedLogoCanvas(logoImg, inkHex, logoMaxW)
+    : null;
 
   const drawLogoAt = (cx: number, topY: number, widthPx: number) => {
     if (!tintedLogo) return 0;

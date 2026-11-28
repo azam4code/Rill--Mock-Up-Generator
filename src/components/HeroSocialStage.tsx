@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { BottleVariant } from '../data/bottles';
+import { HERO_SCENE_PRESETS } from '../data/heroScenes';
 import type { BottleAdjustment, BottleOverride, BrandConfig } from '../utils/mockupGeometry';
 import { HERO_ASPECT_SPECS, type HeroStageConfig } from '../utils/heroSocialMath';
-import { clamp } from '../utils/mockupGeometry';
+import { clamp, isDrawableImageSource } from '../utils/mockupGeometry';
 import { loadImage } from '../utils/vesselRenderer';
 import {
   applyBrushInpaintToWorkingCanvas,
@@ -127,13 +128,29 @@ export const HeroSocialStage: React.FC<HeroSocialStageProps> = ({
     };
   }, []);
 
+  const activeHeroPreset = HERO_SCENE_PRESETS.find((s) => s.id === heroConfig.sceneId);
+  const isNative3DScene = Boolean(activeHeroPreset?.threeSceneKind);
+
   // Load room plate or uploaded reference image into editable clean-plate canvas
   useEffect(() => {
+    if (!sceneImageUrl || isNative3DScene) {
+      workingBgCanvasRef.current = null;
+      originalBgDataRef.current = null;
+      undoStackRef.current = [];
+      onUndoDepthChange(0);
+      onWorkingCanvasReady(null);
+      setBgVersion((v) => v + 1);
+      return;
+    }
+
     let active = true;
     loadImage(sceneImageUrl)
       .then((img) => {
         if (!active) return;
-        const maxDim = 1920;
+        if (!isDrawableImageSource(img)) {
+          throw new Error('Scene image is not drawable');
+        }
+        const maxDim = 2400;
         const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
         const w = Math.max(2, Math.round(img.naturalWidth * scale));
         const h = Math.max(2, Math.round(img.naturalHeight * scale));
@@ -164,7 +181,7 @@ export const HeroSocialStage: React.FC<HeroSocialStageProps> = ({
     return () => {
       active = false;
     };
-  }, [sceneImageUrl, onUndoDepthChange, onWorkingCanvasReady]);
+  }, [sceneImageUrl, isNative3DScene, onUndoDepthChange, onWorkingCanvasReady]);
 
   // Restore original photo handler via signal
   useEffect(() => {
@@ -409,10 +426,12 @@ export const HeroSocialStage: React.FC<HeroSocialStageProps> = ({
         )}
 
         {/* Quiet stage mode hint bar at bottom-left */}
-        <div className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-md bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-xs">
-          {replaceBrushActive
+        <div className="pointer-events-none absolute bottom-2.5 left-2.5 rounded-md bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white">
+          {replaceBrushActive && !isNative3DScene
             ? 'Drag over any old bottle or prop in the photo to erase and clean-fill the surface'
-            : 'Drag on canvas to position bottles on the counter'}
+            : isNative3DScene
+              ? 'Native 3D WebGL kitchen scene · Drag on stage to move bottles'
+              : 'Drag on canvas to position bottles on the counter'}
         </div>
       </div>
     </div>

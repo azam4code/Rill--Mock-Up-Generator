@@ -21,6 +21,12 @@ test('hero & social aspect dimensions scale accurately for 2K, 4K, and 6K', () =
   const story6k = getHeroExportDimensions('9:16', '6k');
   assert.equal(story6k.width, 2880);
   assert.equal(story6k.height, 5120);
+
+  const hero8k = getHeroExportDimensions('16:9', '8k');
+  assert.equal(hero8k.width, 7680);
+  assert.equal(hero8k.height, 4320);
+
+  assert.equal(DEFAULT_HERO_STAGE_CONFIG.sceneId, '3d-plaster-oak');
 });
 
 test('computeHeroBottleInstances orders trio with selected bottle centered forward', () => {

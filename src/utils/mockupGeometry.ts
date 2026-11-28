@@ -4,16 +4,28 @@ export type InkMode = 'adaptive' | 'deep-forest' | 'matte-black' | 'warm-stone';
 export type SurfaceMode = 'direct-print' | 'matte-label';
 export type ReusableFinish = 'ingrained' | 'metallic' | 'embossed' | 'simple';
 export type BrandFinish = 'silkscreen' | 'brass-foil' | 'silver-foil' | 'blind-deboss';
-export type LabelLayout = 'minimal-center' | 'side-spine' | 'apothecary-band' | 'monogram-top';
+export type LabelLayout =
+  | 'minimal-center'
+  | 'iconic-vertical'
+  | 'side-spine'
+  | 'apothecary-band'
+  | 'monogram-top';
 export type VesselMaterial =
   | 'matte-fiber'
   | 'brushed-aluminum'
   | 'architectural-glass'
   | 'satin-ceramic';
-export type ClosureMaterialMode = 'match-vessel' | 'satin-obsidian' | 'brushed-metal';
+export type VesselSilhouette =
+  | 'atelier-taper'
+  | 'cupertino-monolith'
+  | 'apothecary-dome'
+  | 'kyoto-column'
+  | 'oval-flask'
+  | 'stockholm-prism';
+export type ClosureMaterialMode = 'match-vessel' | 'satin-obsidian' | 'deep-forest' | 'brushed-metal';
 export type CollarAccent = 'match' | 'brass' | 'chrome' | 'obsidian';
 export type ShoulderStyle = 'tapered' | 'chamfered' | 'rounded';
-export type ExportResolution = '6k' | '4k' | '2k';
+export type ExportResolution = '8k' | '6k' | '4k' | '2k';
 export type ExportBackground = 'studio' | 'transparent';
 
 export type BottlePatternMode =
@@ -33,6 +45,12 @@ export type StudioBackdropPreset =
   | 'botanical-olive'
   | 'obsidian'
   | 'custom';
+
+export type CinematicLightingPreset =
+  | 'minimal-neutral'
+  | 'nordic-morning'
+  | 'tokyo-moody'
+  | 'california-golden';
 
 export type StudioEffectPreset =
   | 'soft'
@@ -114,10 +132,25 @@ export const CLOSURE_OPTIONS: { id: ClosureType; label: string }[] = [
   { id: 'pump', label: 'Precision Dispensing Pump' },
 ];
 
+export const SILHOUETTE_OPTIONS: { id: VesselSilhouette; label: string; styleTag: string }[] = [
+  { id: 'atelier-taper', label: 'Atelier Taper', styleTag: 'Botanical Standard' },
+  { id: 'cupertino-monolith', label: 'Cupertino Monolith', styleTag: 'Apple / Braun Drum' },
+  { id: 'apothecary-dome', label: 'Milanese Dome', styleTag: 'Aesop Apothecary' },
+  { id: 'kyoto-column', label: 'Kyoto Column', styleTag: 'Muji Stepped' },
+  { id: 'oval-flask', label: 'Studio Oval Flask', styleTag: 'Sculpted Oval' },
+  { id: 'stockholm-prism', label: 'Stockholm Prism', styleTag: 'Soft Squircle' },
+];
+
 export const EXPORT_DIMENSIONS: Record<
   ExportResolution,
   { width: number; height: number; label: string; shortLabel: string }
 > = {
+  '8k': {
+    width: 5376,
+    height: 7200,
+    label: '8K Master (5376 × 7200)',
+    shortLabel: '8K · 5376×7200',
+  },
   '6k': {
     width: 3584,
     height: 4800,
@@ -142,6 +175,7 @@ export const GROUP_EXPORT_DIMENSIONS: Record<
   ExportResolution,
   { width: number; height: number; label: string }
 > = {
+  '8k': { width: 6144, height: 3840, label: '8K Wide (6144 × 3840)' },
   '6k': { width: 4608, height: 2880, label: '6K Wide (4608 × 2880)' },
   '4k': { width: 3840, height: 2400, label: '4K Wide (3840 × 2400)' },
   '2k': { width: 2560, height: 1600, label: '2K Wide (2560 × 1600)' },
@@ -178,6 +212,8 @@ export interface BrandConfig {
   reusableIntensity: number;
   /** Vessel material shader */
   vesselMaterial: VesselMaterial;
+  /** Industrial 3D bottle silhouette form */
+  vesselSilhouette: VesselSilhouette;
   /** Closure / top material mode */
   closureMaterial: ClosureMaterialMode;
   /** Split metallic neck collar ring accent */
@@ -188,6 +224,24 @@ export interface BrandConfig {
   heightMm: number;
   /** Parametric cylinder body diameter in mm (shared identically across all bottles) */
   widthMm: number;
+  /** Independent Logo horizontal offset relative to front center (-0.45 .. 0.45) */
+  logoOffsetXRatio: number;
+  /** Independent Logo vertical center position (0.06 bottom .. 0.94 top), null follows layout preset */
+  logoPosYRatio: number | null;
+  /** Logo rotation angle in degrees (-180 .. 180, e.g. -90 for vertical mark) */
+  logoRotationDeg: number;
+  /** Independent Product Title/Subtitle horizontal offset (-0.45 .. 0.45) */
+  textOffsetXRatio: number;
+  /** Independent Product Title/Subtitle vertical anchor (0.04 bottom .. 0.90 top), null follows layout preset */
+  textPosYRatio: number | null;
+  /** Product Title/Subtitle scale multiplier (0.6 .. 1.6) */
+  textScale: number;
+  /** Independent Reusable mark horizontal offset (-0.45 .. 0.45) */
+  reusableOffsetXRatio: number;
+  /** Independent Reusable mark vertical center (0.03 bottom .. 0.92 top), null follows layout preset */
+  reusablePosYRatio: number | null;
+  /** Reusable mark rotation in degrees (-90, 0, 90) */
+  reusableRotationDeg: number;
   /** Export output resolution preset */
   exportResolution: ExportResolution;
   /** Export background mode */
@@ -208,12 +262,20 @@ export interface BrandConfig {
   podiumMaterial: PodiumMaterial;
   /** Shallow wet/gloss mirror floor reflection strength (0 - 0.5) */
   floorReflectivity: number;
+  /** Toggle bottle contact and floor shadows on/off */
+  studioShadowEnabled: boolean;
   /** Bottle cast / floor shadow style */
   studioShadowStyle: BottleShadowStyle;
   /** Studio shadow intensity (0 - 1.4) */
   studioShadowIntensity: number;
   /** Directional studio light angle in degrees (-75 .. 75) */
   studioLightAngleDeg: number;
+  /** Curated cinematic lighting preset environment */
+  cinematicPreset: CinematicLightingPreset;
+  /** Subsurface scattering intensity for ceramic and glass materials (0 - 1) */
+  sssIntensity: number;
+  /** Optical chromatic dispersion fringe strength for glass edges (0 - 1) */
+  dispersionStrength: number;
   /** 3D position / angle / rotation transform for the bottle */
   transform: BottleTransform;
 }
@@ -270,15 +332,54 @@ export const STUDIO_LOOK_PRESETS: StudioLookPreset[] = [
     name: 'Clean Minimal',
     tagline: 'Neutral cyclorama · Matte Fiber',
     patch: {
+      vesselSilhouette: 'atelier-taper',
       vesselMaterial: 'matte-fiber',
       closureMaterial: 'match-vessel',
       collarAccent: 'match',
       labelLayout: 'minimal-center',
+      logoWidthRatio: 0.40,
+      logoRotationDeg: 0,
+      logoOffsetXRatio: 0,
+      logoPosYRatio: null,
+      textOffsetXRatio: 0,
+      textPosYRatio: null,
+      textScale: 1,
       brandFinish: 'silkscreen',
       patternMode: 'none',
       studioBackdrop: 'minimal',
       studioEffect: 'soft',
-      studioShadowStyle: 'editorial-cast',
+      studioShadowEnabled: true,
+      studioShadowStyle: 'soft-contact',
+      floorReflectivity: 0,
+      transform: DEFAULT_TRANSFORM,
+    },
+  },
+  {
+    id: 'cupertino-vertical',
+    name: 'Cupertino Vertical',
+    tagline: 'Monolith drum · Large vertical logo · Obsidian cap',
+    patch: {
+      vesselSilhouette: 'cupertino-monolith',
+      vesselMaterial: 'matte-fiber',
+      closureMaterial: 'deep-forest',
+      collarAccent: 'match',
+      shoulderStyle: 'chamfered',
+      labelLayout: 'iconic-vertical',
+      logoWidthRatio: 0.58,
+      logoRotationDeg: -90,
+      logoOffsetXRatio: 0,
+      logoPosYRatio: null,
+      textOffsetXRatio: 0,
+      textPosYRatio: null,
+      textScale: 1,
+      reusablePosYRatio: null,
+      reusableRotationDeg: 0,
+      brandFinish: 'silkscreen',
+      patternMode: 'none',
+      studioBackdrop: 'minimal',
+      studioEffect: 'soft',
+      studioShadowEnabled: true,
+      studioShadowStyle: 'soft-contact',
       floorReflectivity: 0,
       transform: DEFAULT_TRANSFORM,
     },
@@ -288,15 +389,22 @@ export const STUDIO_LOOK_PRESETS: StudioLookPreset[] = [
     name: 'Sunlit Limestone',
     tagline: 'Travertine plinth · Window slash · Brass collar',
     patch: {
+      vesselSilhouette: 'apothecary-dome',
       vesselMaterial: 'satin-ceramic',
       closureMaterial: 'match-vessel',
       collarAccent: 'brass',
       labelLayout: 'apothecary-band',
+      logoRotationDeg: 0,
+      logoOffsetXRatio: 0,
+      logoPosYRatio: null,
+      textOffsetXRatio: 0,
+      textPosYRatio: null,
       brandFinish: 'brass-foil',
       patternMode: 'none',
       studioBackdrop: 'limestone',
       studioEffect: 'sunlight-slash',
       podiumMaterial: 'travertine',
+      studioShadowEnabled: true,
       studioShadowStyle: 'long-sun',
       studioLightAngleDeg: 36,
       floorReflectivity: 0,
@@ -308,16 +416,23 @@ export const STUDIO_LOOK_PRESETS: StudioLookPreset[] = [
     name: 'Botanical Olive',
     tagline: 'Leaf gobo shadow · Side spine · Dew drops',
     patch: {
+      vesselSilhouette: 'atelier-taper',
       vesselMaterial: 'matte-fiber',
       closureMaterial: 'match-vessel',
       collarAccent: 'obsidian',
       labelLayout: 'side-spine',
+      logoRotationDeg: 0,
+      logoOffsetXRatio: 0,
+      logoPosYRatio: null,
+      textOffsetXRatio: 0,
+      textPosYRatio: null,
       brandFinish: 'silkscreen',
       patternMode: 'dew',
       patternOpacity: 0.34,
       studioBackdrop: 'botanical-olive',
       studioEffect: 'botanical-shadow',
-      studioShadowStyle: 'editorial-cast',
+      studioShadowEnabled: true,
+      studioShadowStyle: 'soft-contact',
       floorReflectivity: 0.08,
       transform: DEFAULT_TRANSFORM,
     },
@@ -325,19 +440,26 @@ export const STUDIO_LOOK_PRESETS: StudioLookPreset[] = [
   {
     id: 'obsidian-aluminum',
     name: 'Obsidian Metal',
-    tagline: 'Brushed metal · Silver foil · Dark basalt',
+    tagline: 'Kyoto column · Brushed metal · Silver foil',
     patch: {
+      vesselSilhouette: 'kyoto-column',
       vesselMaterial: 'brushed-aluminum',
       closureMaterial: 'brushed-metal',
       collarAccent: 'chrome',
       labelLayout: 'side-spine',
+      logoRotationDeg: 0,
+      logoOffsetXRatio: 0,
+      logoPosYRatio: null,
+      textOffsetXRatio: 0,
+      textPosYRatio: null,
       brandFinish: 'silver-foil',
       patternMode: 'fluted',
       patternOpacity: 0.24,
       studioBackdrop: 'obsidian',
       studioEffect: 'podium',
       podiumMaterial: 'basalt',
-      studioShadowStyle: 'editorial-cast',
+      studioShadowEnabled: true,
+      studioShadowStyle: 'soft-contact',
       floorReflectivity: 0.26,
       transform: DEFAULT_TRANSFORM,
     },
@@ -345,17 +467,24 @@ export const STUDIO_LOOK_PRESETS: StudioLookPreset[] = [
   {
     id: 'frosted-glass-dew',
     name: 'Glass Atelier',
-    tagline: 'Architectural glass · Dip tube · Mirror floor',
+    tagline: 'Stockholm prism glass · Dip tube · Mirror floor',
     patch: {
+      vesselSilhouette: 'stockholm-prism',
       vesselMaterial: 'architectural-glass',
       closureMaterial: 'satin-obsidian',
       collarAccent: 'chrome',
       labelLayout: 'minimal-center',
+      logoRotationDeg: 0,
+      logoOffsetXRatio: 0,
+      logoPosYRatio: null,
+      textOffsetXRatio: 0,
+      textPosYRatio: null,
       brandFinish: 'silkscreen',
       patternMode: 'dew',
       patternOpacity: 0.32,
       studioBackdrop: 'slate-plinth',
       studioEffect: 'soft',
+      studioShadowEnabled: true,
       studioShadowStyle: 'floating-drop',
       floorReflectivity: 0.32,
       transform: DEFAULT_TRANSFORM,
@@ -379,11 +508,21 @@ export const DEFAULT_BRAND_CONFIG: BrandConfig = {
   reusableFinish: 'ingrained',
   reusableIntensity: 0.72,
   vesselMaterial: 'matte-fiber',
+  vesselSilhouette: 'atelier-taper',
   closureMaterial: 'match-vessel',
   collarAccent: 'match',
   shoulderStyle: 'tapered',
   heightMm: 210,
   widthMm: 68,
+  logoOffsetXRatio: 0,
+  logoPosYRatio: null,
+  logoRotationDeg: 0,
+  textOffsetXRatio: 0,
+  textPosYRatio: null,
+  textScale: 1.0,
+  reusableOffsetXRatio: 0,
+  reusablePosYRatio: null,
+  reusableRotationDeg: 90,
   exportResolution: '4k',
   exportBackground: 'studio',
   patternMode: 'none',
@@ -394,9 +533,13 @@ export const DEFAULT_BRAND_CONFIG: BrandConfig = {
   studioEffect: 'soft',
   podiumMaterial: 'travertine',
   floorReflectivity: 0,
+  studioShadowEnabled: true,
   studioShadowStyle: 'editorial-cast',
   studioShadowIntensity: 0.8,
   studioLightAngleDeg: 32,
+  cinematicPreset: 'minimal-neutral',
+  sssIntensity: 0.52,
+  dispersionStrength: 0.40,
   transform: DEFAULT_TRANSFORM,
 };
 
@@ -521,6 +664,146 @@ export function computeParametricBounds(heightMm: number, widthMm: number): Cyli
   };
 }
 
+export interface PhysicalLabelLayout {
+  widthMm: number;
+  heightMm: number;
+  heelHeightMm: number;
+  shoulderHeightMm: number;
+  torsoHeightMm: number;
+  circumferenceMm: number;
+  /** Width of the front label zone arc in mm (~114 deg cylinder wrap) */
+  frontArcMm: number;
+  /** Physical width of the logo mark in mm (independent of heightMm) */
+  logoWMm: number;
+  /** Physical height of the logo mark in mm (independent of heightMm) */
+  logoHMm: number;
+  /** Physical font size of product category title in mm (independent of heightMm) */
+  titleFontMm: number;
+  /** Physical font size of product formula subtitle in mm (independent of heightMm) */
+  subtitleFontMm: number;
+  /** Physical font size of vertical REUSABLE BOTTLE mark in mm */
+  reusableFontMm: number;
+  /** Distance from heel bottom edge of torso to bottom of brand lockup in mm */
+  bottomOffsetMm: number;
+  /** Vertical center of lockup bottom relative to torso top (mm from bottom of torso) */
+  lockupBottomFromTorsoBottomMm: number;
+  /** Vertical center of logo from bottom of torso in mm */
+  logoCenterFromTorsoBottomMm: number;
+  /** Vertical center of REUSABLE BOTTLE mark from bottom of torso in mm */
+  reusableCenterFromTorsoBottomMm: number;
+  /** Max available span height for vertical REUSABLE BOTTLE mark in mm */
+  reusableSpanMm: number;
+  resolvedInkHex: string;
+  resolvedInkName: string;
+}
+
+export function getVesselSectionMm(
+  heightMm: number,
+  widthMm: number,
+  shoulderStyle: ShoulderStyle
+): {
+  heightMm: number;
+  widthMm: number;
+  radiusMm: number;
+  heelHeightMm: number;
+  shoulderHeightMm: number;
+  torsoHeightMm: number;
+} {
+  const h = clamp(heightMm, 150, 260);
+  const w = clamp(widthMm, 50, 92);
+  const r = w * 0.5;
+  const heelHeightMm = clamp(w * 0.08, 4.2, 7.5);
+  const shoulderHeightMm =
+    shoulderStyle === 'tapered'
+      ? r * 0.72
+      : shoulderStyle === 'chamfered'
+        ? r * 0.48
+        : r * 0.62;
+  const torsoHeightMm = Math.max(48, h - heelHeightMm - shoulderHeightMm);
+  return {
+    heightMm: h,
+    widthMm: w,
+    radiusMm: r,
+    heelHeightMm,
+    shoulderHeightMm,
+    torsoHeightMm,
+  };
+}
+
+/**
+ * Computes physical millimeter-locked branding dimensions so adjusting vessel height
+ * extends/retracts upper breathing room without ever shrinking or squishing logos or text.
+ */
+export function computePhysicalLabelLayout(
+  tone: BottleTone,
+  config: BrandConfig,
+  adjustment: BottleAdjustment = DEFAULT_ADJUSTMENT
+): PhysicalLabelLayout {
+  const sec = getVesselSectionMm(config.heightMm, config.widthMm, config.shoulderStyle);
+  const circumferenceMm = Math.PI * sec.widthMm;
+  const frontArcMm = circumferenceMm * (114 / 360);
+
+  const scaleMult = clamp(adjustment.scaleMultiplier, 0.7, 1.35);
+  const widthRatio = clamp(config.logoWidthRatio * scaleMult, 0.16, 0.78);
+  const logoWMm = sec.widthMm * widthRatio;
+  const logoHMm = logoWMm / Math.max(0.2, config.logoAspectRatio);
+
+  const titleFontMm = sec.widthMm * 0.106 * scaleMult;
+  const subtitleFontMm = sec.widthMm * 0.049 * scaleMult;
+
+  const logoToTitleGapMm = config.showProductText ? logoHMm * 0.34 : 0;
+  const titleToSubGapMm = config.showProductText ? titleFontMm * 0.18 : 0;
+  const textBlockMm = config.showProductText
+    ? logoToTitleGapMm + titleFontMm + titleToSubGapMm + subtitleFontMm * 1.3
+    : 0;
+  const totalLockupMm = logoHMm + textBlockMm;
+
+  // Use a constant 150mm baseline for vertical bottom offset so growing bottle heightMm
+  // keeps the lockup anchored at its exact lower position instead of drifting or squishing.
+  const baseBottomMarginMm = 11.5;
+  const offsetMm = clamp(
+    baseBottomMarginMm +
+      (config.bottomOffsetRatio - 0.045) * 145 +
+      adjustment.offsetY * 115,
+    4,
+    Math.max(8, sec.torsoHeightMm - totalLockupMm - 22)
+  );
+  const lockupBottomFromTorsoBottomMm = offsetMm;
+  const lockupTopFromTorsoBottomMm = lockupBottomFromTorsoBottomMm + totalLockupMm;
+  const logoCenterFromTorsoBottomMm = lockupTopFromTorsoBottomMm - logoHMm * 0.5;
+
+  const upperZoneBottomMm = lockupTopFromTorsoBottomMm + 9;
+  const upperZoneTopMm = sec.torsoHeightMm - 10;
+  const availableUpperMm = Math.max(22, upperZoneTopMm - upperZoneBottomMm);
+  const reusableCenterFromTorsoBottomMm = upperZoneBottomMm + availableUpperMm * 0.5;
+  const reusableFontMm = clamp(sec.widthMm * 0.068, 3.6, 6.2);
+  const reusableSpanMm = clamp(availableUpperMm * 0.84, 24, 78);
+
+  const { hex, name } = resolveInkStyle(config.inkMode, tone, config.surfaceMode);
+
+  return {
+    widthMm: sec.widthMm,
+    heightMm: sec.heightMm,
+    heelHeightMm: sec.heelHeightMm,
+    shoulderHeightMm: sec.shoulderHeightMm,
+    torsoHeightMm: sec.torsoHeightMm,
+    circumferenceMm,
+    frontArcMm,
+    logoWMm,
+    logoHMm,
+    titleFontMm,
+    subtitleFontMm,
+    reusableFontMm,
+    bottomOffsetMm: offsetMm,
+    lockupBottomFromTorsoBottomMm,
+    logoCenterFromTorsoBottomMm,
+    reusableCenterFromTorsoBottomMm,
+    reusableSpanMm,
+    resolvedInkHex: hex,
+    resolvedInkName: name,
+  };
+}
+
 export function resolveInkStyle(
   inkMode: InkMode,
   tone: BottleTone,
@@ -612,7 +895,8 @@ export function computeCylinderWarpSlices(
 }
 
 /**
- * Computes normalized [0..1] placement coordinates for bottle branding.
+ * Computes normalized [0..1] placement coordinates for bottle branding (used for guides & telemetry).
+ * Millimeter-locked so logo and typography dimensions stay invariant when heightMm changes.
  */
 export function computePlacementMetrics(
   _legacyBounds: CylinderBounds,
@@ -623,6 +907,7 @@ export function computePlacementMetrics(
   yawDegOverride?: number
 ): PlacementMetrics {
   const bounds = computeParametricBounds(config.heightMm, config.widthMm);
+  const phys = computePhysicalLabelLayout(tone, config, adjustment);
   const bodyHeight = Math.max(0.1, bounds.baseY - bounds.shoulderY);
 
   const yawDeg = clamp(yawDegOverride ?? config.transform?.yawDeg ?? 0, -45, 45);
@@ -643,6 +928,7 @@ export function computePlacementMetrics(
     height: labelHeight,
   };
 
+  const mmToH = bodyHeight / phys.torsoHeightMm;
   const widthRatio = clamp(config.logoWidthRatio * adjustment.scaleMultiplier, 0.16, 0.78);
   const logoWidth = bounds.bodyWidth * widthRatio * yawForeshorten;
   const logoHeight =
@@ -664,20 +950,22 @@ export function computePlacementMetrics(
 
   const totalLockupHeight = logoHeight + textBlockHeight;
 
-  const offsetFromBottom = clamp(config.bottomOffsetRatio + adjustment.offsetY, 0.01, 0.6);
-  const lockupBottomY = labelBottom - labelHeight * offsetFromBottom;
+  // Anchor bottom of lockup by millimeter offset from base rather than fractional labelHeight
+  const lockupBottomOffsetH = Math.min(
+    labelHeight * 0.42,
+    Math.max(0.008, phys.bottomOffsetMm * mmToH)
+  );
+  const lockupBottomY = labelBottom - lockupBottomOffsetH;
   const logoY = lockupBottomY - totalLockupHeight;
 
   const titleTopY = logoY + logoHeight + logoToTitleGap;
   const subtitleTopY = titleTopY + titleHeightH + titleToSubGap;
 
-  const upperZoneTop = labelTop + labelHeight * 0.08;
-  const upperZoneBottom = Math.max(upperZoneTop + 0.08, logoY - labelHeight * 0.08);
+  const upperZoneTop = labelTop + labelHeight * 0.06;
+  const upperZoneBottom = Math.max(upperZoneTop + 0.06, logoY - 0.015);
   const reusableCenterY = (upperZoneTop + upperZoneBottom) / 2;
-  const reusableFontSizeW = Math.min(bounds.bodyWidth * 0.072, bodyHeight * 0.042);
-  const reusableSpanHeightH = Math.min(upperZoneBottom - upperZoneTop, labelHeight * 0.54);
-
-  const { hex, name } = resolveInkStyle(config.inkMode, tone, config.surfaceMode);
+  const reusableFontSizeW = clamp(bounds.bodyWidth * 0.068, 0.012, 0.025);
+  const reusableSpanHeightH = Math.min(upperZoneBottom - upperZoneTop, phys.reusableSpanMm * mmToH);
 
   return {
     bounds,
@@ -707,8 +995,8 @@ export function computePlacementMetrics(
       fontSizeW: reusableFontSizeW,
       spanHeightH: reusableSpanHeightH,
     },
-    resolvedInkHex: hex,
-    resolvedInkName: name,
+    resolvedInkHex: phys.resolvedInkHex,
+    resolvedInkName: phys.resolvedInkName,
   };
 }
 
@@ -808,4 +1096,79 @@ export function computeLineupScaleFactor(): number {
 
 export function computeLineupFloorShiftPct(): number {
   return 0;
+}
+
+export type StudioStageMode = 'single' | 'group';
+
+export const STAGE_ZOOM_LIMITS = {
+  minScale: 0.6,
+  maxScale: 6.0,
+  step: 0.05,
+  single: {
+    baseDist: 6.25,
+    minDist: 0.72,
+    maxDist: 10.6,
+  },
+  group: {
+    baseDist: 9.2,
+    minDist: 1.45,
+    maxDist: 15.6,
+  },
+} as const;
+
+export function zoomScaleToCameraDistance(scale: number, mode: StudioStageMode): number {
+  const spec = STAGE_ZOOM_LIMITS[mode];
+  const clampedScale = clamp(scale, STAGE_ZOOM_LIMITS.minScale, STAGE_ZOOM_LIMITS.maxScale);
+  return clamp(spec.baseDist / clampedScale, spec.minDist, spec.maxDist);
+}
+
+export function cameraDistanceToZoomScale(distance: number, mode: StudioStageMode): number {
+  const spec = STAGE_ZOOM_LIMITS[mode];
+  const clampedDist = clamp(distance, spec.minDist, spec.maxDist);
+  const raw = spec.baseDist / clampedDist;
+  return clamp(Math.round(raw * 100) / 100, STAGE_ZOOM_LIMITS.minScale, STAGE_ZOOM_LIMITS.maxScale);
+}
+
+export function applyWheelDeltaToZoomScale(
+  currentScale: number,
+  deltaY: number,
+  sensitivity = 0.0022
+): number {
+  const safeCurrent = clamp(currentScale, STAGE_ZOOM_LIMITS.minScale, STAGE_ZOOM_LIMITS.maxScale);
+  const factor = Math.exp(-deltaY * sensitivity);
+  const next = safeCurrent * factor;
+  return clamp(Math.round(next * 100) / 100, STAGE_ZOOM_LIMITS.minScale, STAGE_ZOOM_LIMITS.maxScale);
+}
+
+export interface DrawableSourceLike {
+  complete?: boolean;
+  naturalWidth?: number;
+  naturalHeight?: number;
+  width?: number;
+  height?: number;
+}
+
+export function isDrawableImageSource<T extends DrawableSourceLike>(
+  src: T | null | undefined
+): src is T {
+  if (!src || typeof src !== 'object') return false;
+  if (typeof src.naturalWidth === 'number' || typeof src.naturalHeight === 'number') {
+    const isComplete = src.complete !== false;
+    return isComplete && (src.naturalWidth ?? 0) > 0 && (src.naturalHeight ?? 0) > 0;
+  }
+  return (src.width ?? 0) > 0 && (src.height ?? 0) > 0;
+}
+
+export function shouldUseAnonymousCors(src: string, currentOrigin?: string): boolean {
+  const trimmed = src.trim();
+  if (!trimmed) return false;
+  if (/^(data|blob):/i.test(trimmed)) return false;
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (!currentOrigin) return true;
+  try {
+    const parsed = new URL(trimmed, currentOrigin);
+    return parsed.origin !== currentOrigin;
+  } catch {
+    return false;
+  }
 }

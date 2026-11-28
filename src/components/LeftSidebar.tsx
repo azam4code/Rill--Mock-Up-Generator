@@ -21,6 +21,7 @@ import {
   DEFAULT_TRANSFORM,
   inferBottleTone,
   normalizeHex,
+  SILHOUETTE_OPTIONS,
   STUDIO_LOOK_PRESETS,
   VESSEL_COLOR_SWATCHES,
   type BottlePatternMode,
@@ -28,6 +29,7 @@ import {
   type BottleTransform,
   type BrandConfig,
   type BrandFinish,
+  type CinematicLightingPreset,
   type ClosureMaterialMode,
   type CollarAccent,
   type GroupBottlePlacement,
@@ -41,6 +43,7 @@ import {
   type StudioEffectPreset,
   type SurfaceMode,
   type VesselMaterial,
+  type VesselSilhouette,
 } from '../utils/mockupGeometry';
 import {
   HERO_ASPECT_SPECS,
@@ -154,6 +157,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   const closureOptions: { id: ClosureMaterialMode; label: string }[] = [
     { id: 'match-vessel', label: 'Match Vessel' },
+    { id: 'deep-forest', label: 'Deep Forest Cap' },
     { id: 'satin-obsidian', label: 'Satin Obsidian' },
     { id: 'brushed-metal', label: 'Brushed Metal' },
   ];
@@ -218,6 +222,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   const labelLayoutOptions: { id: LabelLayout; label: string }[] = [
     { id: 'minimal-center', label: 'Minimal Center' },
+    { id: 'iconic-vertical', label: 'Iconic Vertical (Ref)' },
     { id: 'side-spine', label: 'Side Spine' },
     { id: 'apothecary-band', label: 'Apothecary Band' },
     { id: 'monogram-top', label: 'Monogram Top' },
@@ -261,6 +266,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
   const pickerHex = activeGlobalHex ? normalizeHex(activeGlobalHex) : '#D5CDC0';
   const visibleGroupCount = groupPlacements.filter((p) => p.visible).length;
+  const activeHeroPreset = HERO_SCENE_PRESETS.find((s) => s.id === heroConfig.sceneId);
+  const isNative3DHero = Boolean(activeHeroPreset?.threeSceneKind);
+  const defaultLogoY =
+    config.labelLayout === 'iconic-vertical'
+      ? 0.56
+      : config.labelLayout === 'monogram-top'
+        ? 0.80
+        : config.labelLayout === 'side-spine'
+          ? 0.72
+          : 0.30;
+  const defaultReusableY = config.labelLayout === 'iconic-vertical' ? 0.06 : 0.64;
 
   return (
     <aside
@@ -326,6 +342,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <div className="flex flex-wrap gap-1">
             {STUDIO_LOOK_PRESETS.map((preset) => {
               const isMatched =
+                (!preset.patch.vesselSilhouette ||
+                  preset.patch.vesselSilhouette === config.vesselSilhouette) &&
                 preset.patch.studioBackdrop === config.studioBackdrop &&
                 preset.patch.vesselMaterial === config.vesselMaterial &&
                 preset.patch.labelLayout === config.labelLayout &&
@@ -445,6 +463,40 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     {opt.label}
                   </button>
                 ))}
+              </div>
+            </section>
+
+            {/* Bottle Silhouette (Industrial Form) */}
+            <section className="space-y-2 border-b border-[#ECEAE3] pb-4">
+              <h2 className="text-xs font-semibold text-[#171816]">Bottle Silhouette</h2>
+              <div
+                role="group"
+                aria-label="Bottle silhouette form"
+                className="grid grid-cols-2 gap-1.5"
+              >
+                {SILHOUETTE_OPTIONS.map((opt) => {
+                  const active = config.vesselSilhouette === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig({ vesselSilhouette: opt.id as VesselSilhouette })
+                      }
+                      aria-pressed={active}
+                      className={`flex flex-col rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                        active
+                          ? 'border-[#1F3A28] bg-[#1F3A28]/8 text-[#171816]'
+                          : 'border-[#DFDCD3] bg-[#FAF9F6] text-[#5C5E58] hover:border-[#BFC0B9] hover:bg-white'
+                      }`}
+                    >
+                      <span className="truncate text-[11px] font-semibold text-[#171816]">
+                        {opt.label}
+                      </span>
+                      <span className="truncate text-[10px] text-[#666862]">{opt.styleTag}</span>
+                    </button>
+                  );
+                })}
               </div>
             </section>
 
@@ -723,6 +775,29 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       ))}
                     </div>
                   </div>
+
+                  <div className="flex items-center justify-between pt-0.5">
+                    <span className="text-[11px] text-[#5C5E58]">Floor Contact Shadow</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig({ studioShadowEnabled: !config.studioShadowEnabled })
+                      }
+                      aria-pressed={config.studioShadowEnabled}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        config.studioShadowEnabled
+                          ? 'border-[#1F3A28] bg-[#1F3A28]/10 text-[#1F3A28]'
+                          : 'border-[#DFDCD3] bg-white text-[#5C5E58]'
+                      }`}
+                    >
+                      {config.studioShadowEnabled ? (
+                        <Eye className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <EyeOff className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>{config.studioShadowEnabled ? 'Visible' : 'Hidden'}</span>
+                    </button>
+                  </div>
                 </section>
 
                 <section className="space-y-2.5 border-b border-[#ECEAE3] pb-4">
@@ -794,13 +869,24 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               : 'border-[#E2DFD6] hover:border-[#BFC0B9]'
                           }`}
                         >
-                          <div className="aspect-[16/9] w-full overflow-hidden bg-[#ECEAE3]">
-                            <img
-                              src={scene.imageUrl}
-                              alt={scene.name}
-                              referrerPolicy="no-referrer"
-                              className="h-full w-full object-cover"
-                            />
+                          <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#ECEAE3]">
+                            {scene.imageUrl ? (
+                              <img
+                                src={scene.imageUrl}
+                                alt={scene.name}
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div
+                                className="relative h-full w-full"
+                                style={{ background: scene.previewGradient }}
+                              >
+                                <span className="absolute top-1.5 right-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                                  3D WebGL
+                                </span>
+                              </div>
+                            )}
                           </div>
                           <div className="px-2 py-1">
                             <p className="truncate text-[11px] font-semibold text-[#171816]">
@@ -814,68 +900,70 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </div>
                 </section>
 
-                <section className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-xs font-semibold text-[#171816]">Clean-Plate Replacer</h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onToggleReplaceBrush}
-                    aria-pressed={replaceBrushActive}
-                    className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-                      replaceBrushActive
-                        ? 'border-[#9B3B2B] bg-[#9B3B2B] text-white'
-                        : 'border-[#DFDCD3] bg-[#FAF9F6] text-[#171816] hover:border-[#BFC0B9]'
-                    }`}
-                  >
-                    <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{replaceBrushActive ? 'Done Erasing' : 'Replace / Erase Old Bottle'}</span>
-                  </button>
-
-                  {(replaceBrushActive || heroUndoDepth > 0) && (
-                    <div className="space-y-2.5 rounded-lg border border-[#E2DFD6] bg-[#FAF9F6] p-2.5">
-                      <div>
-                        <div className="flex justify-between text-[11px] text-[#5C5E58]">
-                          <label htmlFor="eraser-brush-size">Brush Size</label>
-                          <span className="font-mono text-[#171816] tabular-nums">
-                            {brushSizePx}px
-                          </span>
-                        </div>
-                        <input
-                          id="eraser-brush-size"
-                          type="range"
-                          min={14}
-                          max={90}
-                          step={2}
-                          value={brushSizePx}
-                          onChange={(e) => onChangeBrushSize(Number(e.target.value))}
-                          className="mt-1 h-1.5 w-full cursor-pointer accent-[#9B3B2B]"
-                        />
-                      </div>
-
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={onUndoBrush}
-                          disabled={heroUndoDepth === 0}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-[#DFDCD3] bg-white px-2 py-1 text-[11px] font-medium text-[#171816] hover:bg-[#F2F0EA] disabled:opacity-45"
-                        >
-                          <Undo2 className="h-3 w-3" aria-hidden="true" />
-                          <span>Undo ({heroUndoDepth})</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={onRestoreOriginalPhoto}
-                          disabled={heroUndoDepth === 0}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-[#DFDCD3] bg-white px-2 py-1 text-[11px] font-medium text-[#5C5E58] hover:text-[#171816] disabled:opacity-45"
-                        >
-                          <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                          <span>Restore</span>
-                        </button>
-                      </div>
+                {!isNative3DHero && (
+                  <section className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-xs font-semibold text-[#171816]">Clean-Plate Replacer</h2>
                     </div>
-                  )}
-                </section>
+                    <button
+                      type="button"
+                      onClick={onToggleReplaceBrush}
+                      aria-pressed={replaceBrushActive}
+                      className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                        replaceBrushActive
+                          ? 'border-[#9B3B2B] bg-[#9B3B2B] text-white'
+                          : 'border-[#DFDCD3] bg-[#FAF9F6] text-[#171816] hover:border-[#BFC0B9]'
+                      }`}
+                    >
+                      <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{replaceBrushActive ? 'Done Erasing' : 'Replace / Erase Old Bottle'}</span>
+                    </button>
+
+                    {(replaceBrushActive || heroUndoDepth > 0) && (
+                      <div className="space-y-2.5 rounded-lg border border-[#E2DFD6] bg-[#FAF9F6] p-2.5">
+                        <div>
+                          <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                            <label htmlFor="eraser-brush-size">Brush Size</label>
+                            <span className="font-mono text-[#171816] tabular-nums">
+                              {brushSizePx}px
+                            </span>
+                          </div>
+                          <input
+                            id="eraser-brush-size"
+                            type="range"
+                            min={14}
+                            max={90}
+                            step={2}
+                            value={brushSizePx}
+                            onChange={(e) => onChangeBrushSize(Number(e.target.value))}
+                            className="mt-1 h-1.5 w-full cursor-pointer accent-[#9B3B2B]"
+                          />
+                        </div>
+
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={onUndoBrush}
+                            disabled={heroUndoDepth === 0}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-[#DFDCD3] bg-white px-2 py-1 text-[11px] font-medium text-[#171816] hover:bg-[#F2F0EA] disabled:opacity-45"
+                          >
+                            <Undo2 className="h-3 w-3" aria-hidden="true" />
+                            <span>Undo ({heroUndoDepth})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onRestoreOriginalPhoto}
+                            disabled={heroUndoDepth === 0}
+                            className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-[#DFDCD3] bg-white px-2 py-1 text-[11px] font-medium text-[#5C5E58] hover:text-[#171816] disabled:opacity-45"
+                          >
+                            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            <span>Restore</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                )}
               </>
             )}
 
@@ -1051,9 +1139,60 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </section>
 
                 <section className="space-y-3 border-b border-[#ECEAE3] pb-4">
-                  <h2 className="text-xs font-semibold text-[#171816]">
-                    Lighting, Shadow & Podium
-                  </h2>
+                  <h2 className="text-xs font-semibold text-[#171816]">Cinematic Lighting Environments</h2>
+                  <div
+                    role="group"
+                    aria-label="Cinematic lighting preset"
+                    className="grid grid-cols-2 gap-1 rounded-lg bg-[#F2F0EA] p-1"
+                  >
+                    {[
+                      { id: 'minimal-neutral', label: 'Minimal Neutral' },
+                      { id: 'nordic-morning', label: 'Nordic Morning' },
+                      { id: 'tokyo-moody', label: 'Tokyo Moody Dusk' },
+                      { id: 'california-golden', label: 'California Golden' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onChangeConfig({ cinematicPreset: opt.id as CinematicLightingPreset })}
+                        aria-pressed={(config.cinematicPreset ?? 'minimal-neutral') === opt.id}
+                        className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          (config.cinematicPreset ?? 'minimal-neutral') === opt.id
+                            ? 'bg-white text-[#171816] shadow-xs'
+                            : 'text-[#666862] hover:text-[#171816]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="space-y-3 border-b border-[#ECEAE3] pb-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-semibold text-[#171816]">
+                      Lighting, Shadow & Podium
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig({ studioShadowEnabled: !config.studioShadowEnabled })
+                      }
+                      aria-pressed={config.studioShadowEnabled}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        config.studioShadowEnabled
+                          ? 'border-[#1F3A28] bg-[#1F3A28]/10 text-[#1F3A28]'
+                          : 'border-[#DFDCD3] bg-white text-[#5C5E58]'
+                      }`}
+                    >
+                      {config.studioShadowEnabled ? (
+                        <Eye className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <EyeOff className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>{config.studioShadowEnabled ? 'Shadow On' : 'Hidden'}</span>
+                    </button>
+                  </div>
                   <div
                     role="group"
                     aria-label="Studio lighting effect"
@@ -1437,6 +1576,94 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
             </section>
 
+            {/* Logo Library Presets & Advanced Adjustments */}
+            <section className="space-y-2.5 border-b border-[#ECEAE3] pb-4">
+              <h2 className="text-xs font-semibold text-[#171816]">Logo & Brand Presets</h2>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F2F0EA] p-1">
+                <button
+                  type="button"
+                  onClick={() => onChangeConfig({ labelLayout: 'minimal-center', logoRotationDeg: 0, logoWidthRatio: 0.40 })}
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
+                >
+                  Clean Center
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeConfig({ labelLayout: 'iconic-vertical', logoRotationDeg: -90, logoWidthRatio: 0.58 })}
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
+                >
+                  Vertical Spine
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeConfig({ labelLayout: 'monogram-top', logoRotationDeg: 0, logoWidthRatio: 0.48 })}
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
+                >
+                  Monogram Crest
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeConfig({ labelLayout: 'apothecary-band', logoRotationDeg: 0, logoWidthRatio: 0.44 })}
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
+                >
+                  Apothecary Band
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="logo-rotation-slider">Rotation</label>
+                    <span className="font-mono tabular-nums">{config.logoRotationDeg}°</span>
+                  </div>
+                  <input
+                    id="logo-rotation-slider"
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={15}
+                    value={config.logoRotationDeg}
+                    onChange={(e) => onChangeConfig({ logoRotationDeg: Number(e.target.value) })}
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="logo-offsetx-slider">X Offset</label>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(config.logoOffsetXRatio * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="logo-offsetx-slider"
+                    type="range"
+                    min={-40}
+                    max={40}
+                    step={2}
+                    value={Math.round(config.logoOffsetXRatio * 100)}
+                    onChange={(e) => onChangeConfig({ logoOffsetXRatio: Number(e.target.value) / 100 })}
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="text-scale-slider">Text Scale</label>
+                    <span className="font-mono tabular-nums">{config.textScale.toFixed(2)}×</span>
+                  </div>
+                  <input
+                    id="text-scale-slider"
+                    type="range"
+                    min={60}
+                    max={160}
+                    step={5}
+                    value={Math.round(config.textScale * 100)}
+                    onChange={(e) => onChangeConfig({ textScale: Number(e.target.value) / 100 })}
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+              </div>
+            </section>
+
             {/* Layout, Finish & Ink */}
             <section className="space-y-2.5 border-b border-[#ECEAE3] pb-4">
               <h2 className="text-xs font-semibold text-[#171816]">Label Layout & Finish</h2>
@@ -1449,9 +1676,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   <select
                     id="label-layout-select"
                     value={config.labelLayout}
-                    onChange={(e) =>
-                      onChangeConfig({ labelLayout: e.target.value as LabelLayout })
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value as LabelLayout;
+                      onChangeConfig({
+                        labelLayout: val,
+                        logoOffsetXRatio: 0,
+                        logoPosYRatio: null,
+                        logoRotationDeg: val === 'iconic-vertical' ? -90 : 0,
+                        logoWidthRatio: val === 'iconic-vertical' ? 0.58 : 0.40,
+                        textOffsetXRatio: 0,
+                        textPosYRatio: null,
+                        reusableOffsetXRatio: 0,
+                        reusablePosYRatio: null,
+                        reusableRotationDeg: val === 'iconic-vertical' ? 0 : 90,
+                      });
+                    }}
                     className="w-40 rounded-lg border border-[#DFDCD3] bg-white px-2.5 py-1 text-xs font-medium text-[#171816]"
                   >
                     {labelLayoutOptions.map((opt) => (
@@ -1512,8 +1751,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   <input
                     id="logo-width-slider"
                     type="range"
-                    min={28}
-                    max={56}
+                    min={24}
+                    max={80}
                     step={1}
                     value={Math.round(config.logoWidthRatio * 100)}
                     onChange={(e) =>
@@ -1538,6 +1777,183 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     value={Number((config.bottomOffsetRatio * 100).toFixed(1))}
                     onChange={(e) =>
                       onChangeConfig({ bottomOffsetRatio: Number(e.target.value) / 100 })
+                    }
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Free Logo & Copy Placement Anywhere */}
+            <section className="space-y-3 border-b border-[#ECEAE3] pb-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-[#171816]">
+                  Free Placement & Rotation
+                </h2>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig({
+                      logoOffsetXRatio: 0,
+                      logoPosYRatio: null,
+                      logoRotationDeg: config.labelLayout === 'iconic-vertical' ? -90 : 0,
+                      textOffsetXRatio: 0,
+                      textPosYRatio: null,
+                      textScale: 1.0,
+                      reusableOffsetXRatio: 0,
+                      reusablePosYRatio: null,
+                      reusableRotationDeg: config.labelLayout === 'iconic-vertical' ? 0 : 90,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5C5E58] hover:text-[#171816]"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="free-logo-x">Logo X</label>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(config.logoOffsetXRatio * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="free-logo-x"
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={1}
+                    value={Math.round(config.logoOffsetXRatio * 100)}
+                    onChange={(e) =>
+                      onChangeConfig({ logoOffsetXRatio: Number(e.target.value) / 100 })
+                    }
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="free-logo-y">Logo Y</label>
+                    <span className="font-mono tabular-nums">
+                      {Math.round((config.logoPosYRatio ?? defaultLogoY) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="free-logo-y"
+                    type="range"
+                    min={6}
+                    max={94}
+                    step={1}
+                    value={Math.round((config.logoPosYRatio ?? defaultLogoY) * 100)}
+                    onChange={(e) =>
+                      onChangeConfig({ logoPosYRatio: Number(e.target.value) / 100 })
+                    }
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] text-[#5C5E58]">
+                  <label htmlFor="free-logo-rot">Logo Rotation</label>
+                  <div className="flex items-center gap-1">
+                    {[
+                      { deg: 0, label: '0°' },
+                      { deg: -90, label: '-90°' },
+                      { deg: 90, label: '+90°' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.deg}
+                        type="button"
+                        onClick={() => onChangeConfig({ logoRotationDeg: preset.deg })}
+                        aria-pressed={config.logoRotationDeg === preset.deg}
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                          config.logoRotationDeg === preset.deg
+                            ? 'bg-[#171816] text-white'
+                            : 'bg-[#F2F0EA] text-[#5C5E58] hover:text-[#171816]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    <span className="ml-1 font-mono text-[#171816] tabular-nums">
+                      {config.logoRotationDeg}°
+                    </span>
+                  </div>
+                </div>
+                <input
+                  id="free-logo-rot"
+                  type="range"
+                  min={-180}
+                  max={180}
+                  step={5}
+                  value={config.logoRotationDeg}
+                  onChange={(e) =>
+                    onChangeConfig({ logoRotationDeg: Number(e.target.value) })
+                  }
+                  className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="free-text-x">Text X</label>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(config.textOffsetXRatio * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="free-text-x"
+                    type="range"
+                    min={-45}
+                    max={45}
+                    step={1}
+                    value={Math.round(config.textOffsetXRatio * 100)}
+                    onChange={(e) =>
+                      onChangeConfig({ textOffsetXRatio: Number(e.target.value) / 100 })
+                    }
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="free-text-y">Text Y</label>
+                    <span className="font-mono tabular-nums">
+                      {Math.round((config.textPosYRatio ?? 0.14) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="free-text-y"
+                    type="range"
+                    min={4}
+                    max={90}
+                    step={1}
+                    value={Math.round((config.textPosYRatio ?? 0.14) * 100)}
+                    onChange={(e) =>
+                      onChangeConfig({ textPosYRatio: Number(e.target.value) / 100 })
+                    }
+                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                    <label htmlFor="free-text-scale">Size</label>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(config.textScale * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="free-text-scale"
+                    type="range"
+                    min={60}
+                    max={160}
+                    step={5}
+                    value={Math.round(config.textScale * 100)}
+                    onChange={(e) =>
+                      onChangeConfig({ textScale: Number(e.target.value) / 100 })
                     }
                     className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
                   />
@@ -1588,25 +2004,72 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
 
               {config.showReusableText && (
-                <div>
-                  <div className="flex justify-between text-[11px] text-[#5C5E58]">
-                    <label htmlFor="reusable-depth-slider">Engraving Depth</label>
-                    <span className="font-mono tabular-nums">
-                      {Math.round(config.reusableIntensity * 100)}%
-                    </span>
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                        <label htmlFor="reusable-depth-slider">Depth</label>
+                        <span className="font-mono tabular-nums">
+                          {Math.round(config.reusableIntensity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        id="reusable-depth-slider"
+                        type="range"
+                        min={25}
+                        max={100}
+                        step={5}
+                        value={Math.round(config.reusableIntensity * 100)}
+                        onChange={(e) =>
+                          onChangeConfig({ reusableIntensity: Number(e.target.value) / 100 })
+                        }
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                        <label htmlFor="reusable-y-slider">Mark Y</label>
+                        <span className="font-mono tabular-nums">
+                          {Math.round((config.reusablePosYRatio ?? defaultReusableY) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        id="reusable-y-slider"
+                        type="range"
+                        min={3}
+                        max={92}
+                        step={1}
+                        value={Math.round((config.reusablePosYRatio ?? defaultReusableY) * 100)}
+                        onChange={(e) =>
+                          onChangeConfig({ reusablePosYRatio: Number(e.target.value) / 100 })
+                        }
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                      />
+                    </div>
                   </div>
-                  <input
-                    id="reusable-depth-slider"
-                    type="range"
-                    min={25}
-                    max={100}
-                    step={5}
-                    value={Math.round(config.reusableIntensity * 100)}
-                    onChange={(e) =>
-                      onChangeConfig({ reusableIntensity: Number(e.target.value) / 100 })
-                    }
-                    className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
-                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#5C5E58]">Mark Angle</span>
+                    <div className="flex items-center gap-1">
+                      {[
+                        { deg: 90, label: 'Vertical' },
+                        { deg: 0, label: 'Flat 0°' },
+                      ].map((ang) => (
+                        <button
+                          key={ang.deg}
+                          type="button"
+                          onClick={() => onChangeConfig({ reusableRotationDeg: ang.deg })}
+                          aria-pressed={config.reusableRotationDeg === ang.deg}
+                          className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                            config.reusableRotationDeg === ang.deg
+                              ? 'bg-[#171816] text-white'
+                              : 'bg-[#F2F0EA] text-[#5C5E58] hover:text-[#171816]'
+                          }`}
+                        >
+                          {ang.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               )}
             </section>

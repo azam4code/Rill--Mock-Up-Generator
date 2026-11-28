@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Columns3,
   Download,
+  Eye,
+  EyeOff,
   Frame,
   Grid2x2,
   Maximize2,
@@ -15,8 +17,10 @@ import {
 import type { BottleVariant } from '../data/bottles';
 import { HERO_SCENE_PRESETS } from '../data/heroScenes';
 import {
+  clamp,
   computePlacementMetrics,
   DEFAULT_ADJUSTMENT,
+  STAGE_ZOOM_LIMITS,
   type BottleAdjustment,
   type BottleOverride,
   type BrandConfig,
@@ -25,7 +29,7 @@ import {
 import { HERO_ASPECT_SPECS, type HeroStageConfig } from '../utils/heroSocialMath';
 import type { ExportRenderOptions } from '../utils/canvasExporter';
 import type { GalleryLayout } from './Header';
-import { BottleStage } from './BottleStage';
+import { BottleStage, type StageZoomSignal } from './BottleStage';
 import { GroupSceneStage } from './GroupSceneStage';
 import { HeroSocialStage } from './HeroSocialStage';
 
@@ -43,6 +47,7 @@ interface CenterStagePaneProps {
   overrides: Record<string, BottleOverride>;
   showGuides: boolean;
   onToggleGuides: () => void;
+  onToggleShadow: () => void;
   downloadingId: string | null;
   onDownloadSingle: (bottle: BottleVariant, options?: ExportRenderOptions) => Promise<void>;
   // Group scene props
@@ -74,6 +79,7 @@ export const CenterStagePane: React.FC<CenterStagePaneProps> = ({
   overrides,
   showGuides,
   onToggleGuides,
+  onToggleShadow,
   downloadingId,
   onDownloadSingle,
   groupPlacements,
@@ -88,7 +94,37 @@ export const CenterStagePane: React.FC<CenterStagePaneProps> = ({
   onPatchHeroConfig,
   onResetHeroView,
 }) => {
-  const [zoomed, setZoomed] = useState(false);
+  const [cameraResetSignal, setCameraResetSignal] = useState(0);
+  const [zoomSignal, setZoomSignal] = useState<StageZoomSignal | null>(null);
+  const [zoomScale, setZoomScale] = useState<number>(1);
+
+  useEffect(() => {
+    setZoomScale(1);
+    setZoomSignal(null);
+  }, [layout]);
+
+  const handleSliderZoom = (rawScale: number) => {
+    const next = clamp(
+      Math.round(rawScale * 100) / 100,
+      STAGE_ZOOM_LIMITS.minScale,
+      STAGE_ZOOM_LIMITS.maxScale
+    );
+    setZoomScale(next);
+    setZoomSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, scale: next, immediate: true }));
+  };
+
+  const handlePresetZoom = (scale: 1 | 2.5 | 4.5) => {
+    setZoomScale(scale);
+    setZoomSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, scale, immediate: false }));
+  };
+
+  const handleZoomStep = (stepFactor: number) => {
+    setZoomSignal((prev) => ({ seq: (prev?.seq ?? 0) + 1, stepFactor }));
+  };
+
+  const handleStageZoomChange = useCallback((nextScale: number) => {
+    setZoomScale(nextScale);
+  }, []);
 
   const selectedAdj = adjustments[selectedBottle.id] ?? DEFAULT_ADJUSTMENT;
   const selectedOverride = overrides[selectedBottle.id];
@@ -195,6 +231,25 @@ export const CenterStagePane: React.FC<CenterStagePaneProps> = ({
 
           <button
             type="button"
+            onClick={onToggleShadow}
+            aria-pressed={config.studioShadowEnabled}
+            aria-label={config.studioShadowEnabled ? 'Hide bottle shadow' : 'Show bottle shadow'}
+            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+              config.studioShadowEnabled
+                ? 'border-[#1F3A28] bg-[#1F3A28]/10 text-[#1F3A28]'
+                : 'border-[#D8D4C9] bg-white text-[#5C5E58] hover:border-[#BFC0B9]'
+            }`}
+          >
+            {config.studioShadowEnabled ? (
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{config.studioShadowEnabled ? 'Shadow On' : 'No Shadow'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleGuides}
             aria-pressed={showGuides}
             className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
@@ -207,20 +262,18 @@ export const CenterStagePane: React.FC<CenterStagePaneProps> = ({
             <span>Guides</span>
           </button>
 
-          {layout === 'focus' && (
+          {(layout === 'focus' || layout === 'group') && (
             <button
               type="button"
-              onClick={() => setZoomed((z) => !z)}
-              aria-pressed={zoomed}
-              aria-label={zoomed ? 'Zoom out bottle preview' : 'Zoom in on label area'}
-              className="inline-flex items-center gap-1 rounded-md border border-[#D8D4C9] bg-white px-2.5 py-1 text-xs font-medium whitespace-nowrap text-[#171816] transition-colors hover:bg-[#FAF9F6]"
+              onClick={() => {
+                setZoomScale(1);
+                setCameraResetSignal((n) => n + 1);
+              }}
+              aria-label="Reset 3D camera angle"
+              className="inline-flex items-center gap-1 rounded-md border border-[#D8D4C9] bg-white px-2.5 py-1 text-xs font-medium whitespace-nowrap text-[#5C5E58] hover:text-[#171816]"
             >
-              {zoomed ? (
-                <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>{zoomed ? 'Fit View' : 'Inspect Label'}</span>
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Reset 3D</span>
             </button>
           )}
 
@@ -245,32 +298,99 @@ export const CenterStagePane: React.FC<CenterStagePaneProps> = ({
             data-testid="focus-bottle-stage"
           >
             <div className="relative w-full overflow-hidden rounded-xl border border-[#D7D3C9] bg-[#F5F4F0] shadow-sm">
-              <div
-                className="transition-transform duration-200 ease-out"
-                style={{
-                  transform: zoomed ? 'scale(1.45)' : 'scale(1)',
-                  transformOrigin: '50% 66%',
-                }}
+              <BottleStage
+                bottle={selectedBottle}
+                logoSrc={logoSrc}
+                patternSrc={patternSrc}
+                studioBgSrc={studioBgSrc}
+                config={config}
+                adjustment={selectedAdj}
+                override={selectedOverride}
+                showGuides={showGuides}
+                interactive
+                inspectLabel={false}
+                cameraResetSignal={cameraResetSignal}
+                zoomSignal={zoomSignal}
+                onZoomChange={handleStageZoomChange}
+                renderResolution={1200}
+              />
+            </div>
+
+            <div
+              className="mt-2.5 flex w-full items-center gap-2 rounded-lg border border-[#D7D3C9] bg-[#F7F6F2] px-3 py-1.5 shadow-xs"
+              data-testid="stage-zoom-bar"
+            >
+              <button
+                type="button"
+                onClick={() => handleZoomStep(1.25)}
+                aria-label="Zoom out 3D bottle"
+                className="rounded p-1 text-[#4A4C47] hover:bg-[#EAE6DC] hover:text-[#171816]"
               >
-                <BottleStage
-                  bottle={selectedBottle}
-                  logoSrc={logoSrc}
-                  patternSrc={patternSrc}
-                  studioBgSrc={studioBgSrc}
-                  config={config}
-                  adjustment={selectedAdj}
-                  override={selectedOverride}
-                  showGuides={showGuides}
-                  renderResolution={1200}
-                />
+                <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <label
+                htmlFor="stage-zoom-slider"
+                className="shrink-0 select-none text-[11px] font-medium text-[#5C5E58]"
+              >
+                Zoom
+              </label>
+              <input
+                id="stage-zoom-slider"
+                type="range"
+                min={STAGE_ZOOM_LIMITS.minScale}
+                max={STAGE_ZOOM_LIMITS.maxScale}
+                step={STAGE_ZOOM_LIMITS.step}
+                value={zoomScale}
+                onChange={(e) => handleSliderZoom(parseFloat(e.target.value))}
+                aria-label="3D mockup zoom level"
+                className="h-1.5 min-w-[96px] flex-1 cursor-pointer accent-[#1F3A28]"
+              />
+              <button
+                type="button"
+                onClick={() => handleZoomStep(0.8)}
+                aria-label="Zoom in closer on bottle"
+                className="rounded p-1 text-[#4A4C47] hover:bg-[#EAE6DC] hover:text-[#171816]"
+              >
+                <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <span
+                data-testid="stage-zoom-readout"
+                className="w-10 shrink-0 text-right font-mono text-[11px] font-semibold text-[#171816] tabular-nums"
+              >
+                {zoomScale.toFixed(1)}×
+              </span>
+              <div
+                role="group"
+                aria-label="Quick zoom presets"
+                className="hidden sm:inline-flex items-center gap-0.5 border-l border-[#E0DDD3] pl-2"
+              >
+                {([1, 2.5, 4.5] as const).map((preset) => {
+                  const isActive = Math.abs(zoomScale - preset) < 0.15;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handlePresetZoom(preset)}
+                      aria-pressed={isActive}
+                      className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums transition-colors ${
+                        isActive
+                          ? 'bg-[#171816] text-white'
+                          : 'text-[#5C5E58] hover:bg-[#EAE6DC] hover:text-[#171816]'
+                      }`}
+                    >
+                      {preset === 1 ? '1×' : `${preset}×`}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-3 text-[11px] text-[#5C5E58] font-mono tabular-nums">
+
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2.5 text-[11px] text-[#5C5E58] font-mono tabular-nums">
               <span>{selectedBottle.productTitle}</span>
               <span aria-hidden="true">·</span>
-              <span>{selectedBottle.productSubtitle}</span>
-              <span aria-hidden="true">·</span>
               <span>Ink: {selectedMetrics.resolvedInkName}</span>
+              <span aria-hidden="true">·</span>
+              <span>Drag to orbit 3D · Wheel or slider to zoom</span>
             </div>
           </div>
         )}
@@ -435,7 +555,81 @@ export const CenterStagePane: React.FC<CenterStagePaneProps> = ({
               config={config}
               adjustments={adjustments}
               overrides={overrides}
+              cameraResetSignal={cameraResetSignal}
+              zoomSignal={zoomSignal}
+              onZoomChange={handleStageZoomChange}
             />
+            <div
+              className="mx-auto mt-2.5 flex w-full max-w-[560px] items-center gap-2 rounded-lg border border-[#D7D3C9] bg-[#F7F6F2] px-3 py-1.5 shadow-xs"
+              data-testid="stage-zoom-bar"
+            >
+              <button
+                type="button"
+                onClick={() => handleZoomStep(1.25)}
+                aria-label="Zoom out 3D group scene"
+                className="rounded p-1 text-[#4A4C47] hover:bg-[#EAE6DC] hover:text-[#171816]"
+              >
+                <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <label
+                htmlFor="stage-zoom-slider"
+                className="shrink-0 select-none text-[11px] font-medium text-[#5C5E58]"
+              >
+                Zoom
+              </label>
+              <input
+                id="stage-zoom-slider"
+                type="range"
+                min={STAGE_ZOOM_LIMITS.minScale}
+                max={STAGE_ZOOM_LIMITS.maxScale}
+                step={STAGE_ZOOM_LIMITS.step}
+                value={zoomScale}
+                onChange={(e) => handleSliderZoom(parseFloat(e.target.value))}
+                aria-label="3D mockup zoom level"
+                className="h-1.5 min-w-[120px] flex-1 cursor-pointer accent-[#1F3A28]"
+              />
+              <button
+                type="button"
+                onClick={() => handleZoomStep(0.8)}
+                aria-label="Zoom in closer on 3D group scene"
+                className="rounded p-1 text-[#4A4C47] hover:bg-[#EAE6DC] hover:text-[#171816]"
+              >
+                <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <span
+                data-testid="stage-zoom-readout"
+                className="w-10 shrink-0 text-right font-mono text-[11px] font-semibold text-[#171816] tabular-nums"
+              >
+                {zoomScale.toFixed(1)}×
+              </span>
+              <div
+                role="group"
+                aria-label="Quick zoom presets"
+                className="hidden sm:inline-flex items-center gap-0.5 border-l border-[#E0DDD3] pl-2"
+              >
+                {([1, 2.5, 4.5] as const).map((preset) => {
+                  const isActive = Math.abs(zoomScale - preset) < 0.15;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handlePresetZoom(preset)}
+                      aria-pressed={isActive}
+                      className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums transition-colors ${
+                        isActive
+                          ? 'bg-[#171816] text-white'
+                          : 'text-[#5C5E58] hover:bg-[#EAE6DC] hover:text-[#171816]'
+                      }`}
+                    >
+                      {preset === 1 ? '1×' : `${preset}×`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="mt-2 text-center font-mono text-[11px] text-[#5C5E58]">
+              Interactive 3D Group Ensemble · Drag to orbit · Wheel or slider to zoom
+            </p>
           </div>
         )}
 

@@ -24,6 +24,7 @@ export const HERO_ASPECT_SPECS: Record<HeroAspectRatioId, HeroAspectSpec> = {
       '2k': { width: 2560, height: 1440 },
       '4k': { width: 3840, height: 2160 },
       '6k': { width: 5120, height: 2880 },
+      '8k': { width: 7680, height: 4320 },
     },
   },
   '21:9': {
@@ -35,6 +36,7 @@ export const HERO_ASPECT_SPECS: Record<HeroAspectRatioId, HeroAspectSpec> = {
       '2k': { width: 2520, height: 1080 },
       '4k': { width: 3840, height: 1646 },
       '6k': { width: 5040, height: 2160 },
+      '8k': { width: 7560, height: 3240 },
     },
   },
   '4:5': {
@@ -46,6 +48,7 @@ export const HERO_ASPECT_SPECS: Record<HeroAspectRatioId, HeroAspectSpec> = {
       '2k': { width: 1600, height: 2000 },
       '4k': { width: 2400, height: 3000 },
       '6k': { width: 3200, height: 4000 },
+      '8k': { width: 4800, height: 6000 },
     },
   },
   '1:1': {
@@ -57,6 +60,7 @@ export const HERO_ASPECT_SPECS: Record<HeroAspectRatioId, HeroAspectSpec> = {
       '2k': { width: 2048, height: 2048 },
       '4k': { width: 3072, height: 3072 },
       '6k': { width: 4096, height: 4096 },
+      '8k': { width: 6144, height: 6144 },
     },
   },
   '9:16': {
@@ -68,6 +72,7 @@ export const HERO_ASPECT_SPECS: Record<HeroAspectRatioId, HeroAspectSpec> = {
       '2k': { width: 1440, height: 2560 },
       '4k': { width: 2160, height: 3840 },
       '6k': { width: 2880, height: 5120 },
+      '8k': { width: 4320, height: 7680 },
     },
   },
 };
@@ -111,11 +116,11 @@ export interface HeroStageConfig {
 
 export const DEFAULT_HERO_STAGE_CONFIG: HeroStageConfig = {
   aspectRatio: '16:9',
-  sceneId: 'kitchen-marble',
+  sceneId: '3d-plaster-oak',
   bottleMode: 'trio',
-  anchorX: 0.65,
-  floorY: 0.84,
-  bottleScale: 0.88,
+  anchorX: 0.56,
+  floorY: 0.72,
+  bottleScale: 0.96,
   spacing: 0.105,
   rotateDeg: 0,
   yawDeg: 8,
@@ -126,9 +131,9 @@ export const DEFAULT_HERO_STAGE_CONFIG: HeroStageConfig = {
   bgBlurPx: 0,
   sceneWarmth: 8,
   sceneExposure: 1.0,
-  shadowIntensity: 0.82,
-  lightAngleDeg: -38,
-  floorReflectivity: 0.14,
+  shadowIntensity: 0.76,
+  lightAngleDeg: 38,
+  floorReflectivity: 0.08,
   heroOverlayEnabled: false,
   heroOverlayAlign: 'left',
   heroOverlayTheme: 'dark',

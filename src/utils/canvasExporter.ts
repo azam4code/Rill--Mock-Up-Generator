@@ -1,8 +1,6 @@
 import type { BottleVariant } from '../data/bottles';
 import {
   DEFAULT_ADJUSTMENT,
-  EXPORT_DIMENSIONS,
-  GROUP_EXPORT_DIMENSIONS,
   type BottleAdjustment,
   type BottleOverride,
   type BrandConfig,
@@ -10,10 +8,10 @@ import {
   type ExportResolution,
   type GroupBottlePlacement,
 } from './mockupGeometry';
-import { getTintedLogoDataUrl, loadImage, renderVesselToCanvas } from './vesselRenderer';
-import { renderGroupSceneToCanvas } from './groupSceneRenderer';
+import { getTintedLogoDataUrl, loadImage } from './vesselRenderer';
 import { getHeroExportDimensions, type HeroStageConfig } from './heroSocialMath';
 import { renderHeroSceneToCanvas } from './heroSceneRenderer';
+import { threeSnapshotEngine } from './threeStudioEngine';
 
 export { getTintedLogoDataUrl, loadImage };
 
@@ -50,7 +48,7 @@ export async function renderMockupBlob(
   options?: ExportRenderOptions
 ): Promise<Blob> {
   const [logoImg, patternImg, studioBgImg] = await Promise.all([
-    loadImage(logoSrc),
+    safeLoadOptionalImage(logoSrc),
     safeLoadOptionalImage(options?.patternSrc),
     safeLoadOptionalImage(options?.studioBgSrc),
   ]);
@@ -61,29 +59,18 @@ export async function renderMockupBlob(
 
   const resKey = options?.resolution ?? config.exportResolution;
   const bgMode = options?.background ?? config.exportBackground;
-  const { width, height } = EXPORT_DIMENSIONS[resKey];
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-
-  renderVesselToCanvas(canvas, bottle, logoImg, config, adjustment, false, {
-    transparent: bgMode === 'transparent',
+  return threeSnapshotEngine.renderVesselExportBlob(
+    bottle,
+    logoImg,
     patternImg,
     studioBgImg,
-    override: options?.override,
-  });
-
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('Failed to encode PNG'));
-      },
-      'image/png',
-      1.0
-    );
-  });
+    config,
+    adjustment,
+    resKey,
+    bgMode,
+    options?.override
+  );
 }
 
 export async function renderGroupSceneBlob(
@@ -96,7 +83,7 @@ export async function renderGroupSceneBlob(
   options?: ExportRenderOptions
 ): Promise<Blob> {
   const [logoImg, patternImg, studioBgImg] = await Promise.all([
-    loadImage(logoSrc),
+    safeLoadOptionalImage(logoSrc),
     safeLoadOptionalImage(options?.patternSrc),
     safeLoadOptionalImage(options?.studioBgSrc),
   ]);
@@ -107,37 +94,19 @@ export async function renderGroupSceneBlob(
 
   const resKey = options?.resolution ?? config.exportResolution;
   const bgMode = options?.background ?? config.exportBackground;
-  const { width, height } = GROUP_EXPORT_DIMENSIONS[resKey];
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-
-  renderGroupSceneToCanvas(
-    canvas,
+  return threeSnapshotEngine.renderGroupExportBlob(
     bottles,
     placements,
     logoImg,
+    patternImg,
+    studioBgImg,
     config,
     adjustments,
     overrides,
-    {
-      transparent: bgMode === 'transparent',
-      patternImg,
-      studioBgImg,
-    }
+    resKey,
+    bgMode
   );
-
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob) resolve(blob);
-        else reject(new Error('Failed to encode Group Scene PNG'));
-      },
-      'image/png',
-      1.0
-    );
-  });
 }
 
 export async function renderHeroSceneBlob(
@@ -151,7 +120,7 @@ export async function renderHeroSceneBlob(
   options?: HeroExportRenderOptions
 ): Promise<Blob> {
   const [logoImg, patternImg, loadedBg] = await Promise.all([
-    loadImage(logoSrc),
+    safeLoadOptionalImage(logoSrc),
     safeLoadOptionalImage(options?.patternSrc),
     options?.bgSource ? Promise.resolve(null) : safeLoadOptionalImage(options?.bgSrcUrl),
   ]);

@@ -7,7 +7,9 @@ import type {
   GroupBottlePlacement,
 } from '../utils/mockupGeometry';
 import { loadImage } from '../utils/vesselRenderer';
-import { renderGroupSceneToCanvas } from '../utils/groupSceneRenderer';
+import { StudioSceneController } from '../utils/threeStudioEngine';
+
+import type { StageZoomSignal } from './BottleStage';
 
 interface GroupSceneStageProps {
   bottles: BottleVariant[];
@@ -18,7 +20,9 @@ interface GroupSceneStageProps {
   config: BrandConfig;
   adjustments: Record<string, BottleAdjustment>;
   overrides: Record<string, BottleOverride>;
-  renderWidth?: number;
+  cameraResetSignal?: number;
+  zoomSignal?: StageZoomSignal | null;
+  onZoomChange?: (scale: number) => void;
 }
 
 export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
@@ -30,18 +34,19 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
   config,
   adjustments,
   overrides,
-  renderWidth = 1440,
+  cameraResetSignal = 0,
+  zoomSignal = null,
+  onZoomChange,
 }) => {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const mountRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<StudioSceneController | null>(null);
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
+
   const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null);
   const [patternImg, setPatternImg] = useState<HTMLImageElement | null>(null);
   const [studioBgImg, setStudioBgImg] = useState<HTMLImageElement | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
-
-  const dprScale =
-    typeof window !== 'undefined' ? Math.max(1.4, Math.min(2.0, window.devicePixelRatio || 1)) : 1.4;
-  const canvasWidth = Math.round(renderWidth * dprScale);
-  const canvasHeight = Math.round((canvasWidth * 10) / 16);
 
   useEffect(() => {
     let active = true;
@@ -110,22 +115,37 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
   const isTransparent = config.exportBackground === 'transparent';
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    renderGroupSceneToCanvas(
-      canvas,
+    const container = mountRef.current;
+    if (!container) return;
+
+    const ctrl = new StudioSceneController({
+      mode: 'group',
+      container,
+      interactive: true,
+      onZoomChange: (scale) => onZoomChangeRef.current?.(scale),
+    });
+    controllerRef.current = ctrl;
+
+    return () => {
+      ctrl.dispose();
+      controllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const ctrl = controllerRef.current;
+    if (!ctrl) return;
+    ctrl.updateGroupScene({
       bottles,
       placements,
       logoImg,
+      patternImg,
+      studioBgImg,
       config,
       adjustments,
       overrides,
-      {
-        transparent: isTransparent,
-        patternImg,
-        studioBgImg,
-      }
-    );
+      transparent: isTransparent,
+    });
   }, [
     bottles,
     placements,
@@ -137,9 +157,21 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
     overrides,
     fontsReady,
     isTransparent,
-    canvasWidth,
-    canvasHeight,
   ]);
+
+  useEffect(() => {
+    if (cameraResetSignal === 0) return;
+    controllerRef.current?.resetCamera(false);
+  }, [cameraResetSignal]);
+
+  useEffect(() => {
+    if (!zoomSignal || zoomSignal.seq === 0) return;
+    if (typeof zoomSignal.scale === 'number') {
+      controllerRef.current?.setZoomScale(zoomSignal.scale, Boolean(zoomSignal.immediate));
+    } else if (typeof zoomSignal.stepFactor === 'number') {
+      controllerRef.current?.zoomByStep(zoomSignal.stepFactor);
+    }
+  }, [zoomSignal]);
 
   return (
     <div
@@ -150,12 +182,10 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
       }`}
       data-testid="group-scene-stage"
     >
-      <canvas
-        ref={canvasRef}
-        width={canvasWidth}
-        height={canvasHeight}
-        aria-label="Composite group studio scene preview"
-        className="block h-full w-full"
+      <div
+        ref={mountRef}
+        aria-label="Interactive 3D composite group studio scene preview"
+        className="h-full w-full cursor-grab active:cursor-grabbing touch-none"
       />
     </div>
   );
