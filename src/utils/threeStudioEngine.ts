@@ -7,13 +7,17 @@ import {
   applyWheelDeltaToZoomScale,
   cameraDistanceToZoomScale,
   clamp,
+  computeVerticalPanRange,
   DEFAULT_ADJUSTMENT,
   DEFAULT_TRANSFORM,
   GROUP_EXPORT_DIMENSIONS,
   EXPORT_DIMENSIONS,
   isDrawableImageSource,
+  resolveCinematicLightingRig,
   sortPlacementsByDepth,
   STAGE_ZOOM_LIMITS,
+  targetYToVerticalPanNorm,
+  verticalPanNormToTargetY,
   zoomScaleToCameraDistance,
   type BottleAdjustment,
   type BottleOverride,
@@ -278,7 +282,11 @@ function buildStudioStageRig(
   let podiumTexSet: PodiumTextureSet | null = null;
   let backdropTex: THREE.CanvasTexture | null = null;
 
-  const palette = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
+  const palette = resolveBackdropPalette(
+    config.studioBackdrop,
+    config.studioCustomBgHex,
+    config.cinematicPreset
+  );
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
     return g;
@@ -419,18 +427,25 @@ function setupStudioLights(
   rimLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
   rectLights: THREE.RectAreaLight[];
-  updateLighting: (cfg: BrandConfig) => void;
+  getTargetExposure: () => number;
+  updateLighting: (cfg: BrandConfig) => number;
   dispose: () => void;
 } {
-  const palette = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
+  const palette = resolveBackdropPalette(
+    config.studioBackdrop,
+    config.studioCustomBgHex,
+    config.cinematicPreset
+  );
+  const rig = resolveCinematicLightingRig(config.cinematicPreset);
+
   const hemiLight = new THREE.HemisphereLight(
-    0xfffcf5,
+    new THREE.Color(rig.hemiSkyColor),
     new THREE.Color(palette.bounceTint),
-    0.34
+    rig.hemiIntensity
   );
   scene.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.32);
+  const keyLight = new THREE.DirectionalLight(new THREE.Color(rig.keyColor), rig.keyIntensity);
   keyLight.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
     keyLight.shadow.mapSize.width = 2048;
@@ -447,41 +462,82 @@ function setupStudioLights(
   }
   scene.add(keyLight);
 
-  const fillLight = new THREE.DirectionalLight(0xf2f5f8, 0.38);
+  const fillLight = new THREE.DirectionalLight(new THREE.Color(rig.fillColor), rig.fillIntensity);
   fillLight.position.set(-4.5, 2.8, 3.8);
   scene.add(fillLight);
 
-  const rimLight = new THREE.DirectionalLight(0xffffff, 0.58);
+  const rimLight = new THREE.DirectionalLight(new THREE.Color(rig.rimColor), rig.rimIntensity);
   rimLight.position.set(2.4, 4.2, -4.6);
   scene.add(rimLight);
 
   const rectLights: THREE.RectAreaLight[] = [];
   if (!isSoftwareGl) {
     ensureRectAreaInit();
-    const softboxL = new THREE.RectAreaLight(0xfffcf6, 1.25, 2.4, 5.2);
+    const softboxL = new THREE.RectAreaLight(
+      new THREE.Color(rig.softboxLeftColor),
+      rig.softboxLeftIntensity,
+      2.4,
+      5.2
+    );
     softboxL.position.set(-3.4, 2.2, 2.6);
     softboxL.lookAt(0, 1.25, 0);
     scene.add(softboxL);
     rectLights.push(softboxL);
 
-    const softboxR = new THREE.RectAreaLight(0xf6f8fa, 0.78, 2.0, 4.6);
+    const softboxR = new THREE.RectAreaLight(
+      new THREE.Color(rig.softboxRightColor),
+      rig.softboxRightIntensity,
+      2.0,
+      4.6
+    );
     softboxR.position.set(3.6, 2.0, 2.2);
     softboxR.lookAt(0, 1.25, 0);
     scene.add(softboxR);
     rectLights.push(softboxR);
   }
 
-  const updateLighting = (cfg: BrandConfig) => {
-    const pal = resolveBackdropPalette(cfg.studioBackdrop, cfg.studioCustomBgHex);
+  let targetExposure = rig.exposure;
+
+  const updateLighting = (cfg: BrandConfig): number => {
+    const pal = resolveBackdropPalette(
+      cfg.studioBackdrop,
+      cfg.studioCustomBgHex,
+      cfg.cinematicPreset
+    );
+    const nextRig = resolveCinematicLightingRig(cfg.cinematicPreset);
+
+    hemiLight.color.set(nextRig.hemiSkyColor);
     hemiLight.groundColor.set(pal.bounceTint);
+    hemiLight.intensity = nextRig.hemiIntensity;
+
+    keyLight.color.set(nextRig.keyColor);
     keyLight.castShadow = !isSoftwareGl && cfg.studioShadowEnabled !== false;
     const angleRad = (clamp(cfg.studioLightAngleDeg, -75, 75) * Math.PI) / 180;
     const dist = 6.2;
     const lx = Math.sin(angleRad) * dist;
     const lz = Math.cos(angleRad) * dist * 0.75 + 1.8;
     keyLight.position.set(lx, 4.6, lz);
-    keyLight.intensity = cfg.studioEffect === 'sunlight-slash' ? 1.56 : 1.30;
+    keyLight.intensity =
+      nextRig.keyIntensity * (cfg.studioEffect === 'sunlight-slash' ? 1.18 : 1.0);
+
+    fillLight.color.set(nextRig.fillColor);
+    fillLight.intensity = nextRig.fillIntensity;
     fillLight.position.set(-lx * 0.75, 2.4, 3.6);
+
+    rimLight.color.set(nextRig.rimColor);
+    rimLight.intensity = nextRig.rimIntensity;
+
+    if (rectLights[0]) {
+      rectLights[0].color.set(nextRig.softboxLeftColor);
+      rectLights[0].intensity = nextRig.softboxLeftIntensity;
+    }
+    if (rectLights[1]) {
+      rectLights[1].color.set(nextRig.softboxRightColor);
+      rectLights[1].intensity = nextRig.softboxRightIntensity;
+    }
+
+    targetExposure = nextRig.exposure;
+    return targetExposure;
   };
 
   updateLighting(config);
@@ -492,6 +548,7 @@ function setupStudioLights(
     rimLight,
     hemiLight,
     rectLights,
+    getTargetExposure: () => targetExposure,
     updateLighting,
     dispose: () => {
       keyLight.dispose();
@@ -503,12 +560,15 @@ function setupStudioLights(
   };
 }
 
+export type StageInteractionMode = 'orbit' | 'pan';
+
 export interface StudioSceneOptions {
   mode: 'single' | 'group';
   container: HTMLElement;
   interactive?: boolean;
   onControlsReady?: () => void;
   onZoomChange?: (scale: number) => void;
+  onPanChange?: (panNorm: number) => void;
 }
 
 export interface SingleScenePayload {
@@ -551,6 +611,7 @@ export class StudioSceneController {
   private readonly lights: ReturnType<typeof setupStudioLights>;
   private readonly sceneContent = new THREE.Group();
   private readonly onZoomChange?: (scale: number) => void;
+  private readonly onPanChange?: (panNorm: number) => void;
   private readonly _scratchDir = new THREE.Vector3();
 
   private vessels: BuiltVesselResult[] = [];
@@ -568,8 +629,11 @@ export class StudioSceneController {
   private animatingToCamera = false;
   private suppressZoomNotify = false;
   private lastReportedZoom = 1;
+  private lastReportedPan = 0;
   private hasUserPanned = false;
   private activeLabelFocusY = 0.68;
+  private currentVesselTopY = 2.65;
+  private interactionMode: StageInteractionMode = 'orbit';
   private desiredCamPos = new THREE.Vector3(0, 1.52, 6.25);
   private desiredTarget = new THREE.Vector3(0, 1.32, 0);
   private readonly _prevTarget = new THREE.Vector3(0, 1.32, 0);
@@ -580,6 +644,7 @@ export class StudioSceneController {
     this.mode = opts.mode;
     this.container = opts.container;
     this.onZoomChange = opts.onZoomChange;
+    this.onPanChange = opts.onPanChange;
     this.isSoftwareGl = detectIsSoftwareGl();
 
     const width = Math.max(240, opts.container.clientWidth || 600);
@@ -592,7 +657,7 @@ export class StudioSceneController {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.94;
+    this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     const dpr = this.isSoftwareGl
@@ -626,6 +691,8 @@ export class StudioSceneController {
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = true;
+    this.controls.screenSpacePanning = true;
+    this.controls.panSpeed = 0.95;
     this.controls.zoomSpeed = 1.35;
     this.controls.minDistance = STAGE_ZOOM_LIMITS[this.mode].minDist;
     this.controls.maxDistance = STAGE_ZOOM_LIMITS[this.mode].maxDist;
@@ -638,10 +705,37 @@ export class StudioSceneController {
       this._prevTarget.copy(this.controls.target);
     });
     this.controls.addEventListener('change', () => {
+      // Keep pan target cleanly inside inspectable vessel vertical + horizontal corridor
+      const panRange = computeVerticalPanRange(this.currentVesselTopY, this.mode);
+      const maxX = this.mode === 'group' ? 2.4 : 0.75;
+      const clampedX = clamp(this.controls.target.x, -maxX, maxX);
+      const clampedY = clamp(this.controls.target.y, panRange.minY, panRange.maxY);
+      const clampedZ = clamp(this.controls.target.z, -0.75, 0.75);
+      if (
+        clampedX !== this.controls.target.x ||
+        clampedY !== this.controls.target.y ||
+        clampedZ !== this.controls.target.z
+      ) {
+        const dx = clampedX - this.controls.target.x;
+        const dy = clampedY - this.controls.target.y;
+        const dz = clampedZ - this.controls.target.z;
+        this.controls.target.set(clampedX, clampedY, clampedZ);
+        this.camera.position.add(new THREE.Vector3(dx, dy, dz));
+      }
+
       if (!this.suppressZoomNotify && !this.animatingToCamera) {
         if (this.controls.target.distanceToSquared(this._prevTarget) > 0.00001) {
           this.hasUserPanned = true;
           this._prevTarget.copy(this.controls.target);
+        }
+        const panNorm = targetYToVerticalPanNorm(
+          this.controls.target.y,
+          this.currentVesselTopY,
+          this.mode
+        );
+        if (Math.abs(panNorm - this.lastReportedPan) >= 0.02) {
+          this.lastReportedPan = panNorm;
+          this.onPanChange?.(panNorm);
         }
         const dist = this.camera.position.distanceTo(this.controls.target);
         const scale = cameraDistanceToZoomScale(dist, this.mode);
@@ -661,6 +755,27 @@ export class StudioSceneController {
         e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
       if (Math.abs(deltaPx) < 0.01) return;
       this.animatingToCamera = false;
+
+      // Shift+Wheel OR Pan Mode wheel scrolls vertically up/down to inspect trigger top or bottle base!
+      const wantsVerticalScroll =
+        e.shiftKey || (this.interactionMode === 'pan' && !e.ctrlKey && !e.metaKey);
+
+      if (wantsVerticalScroll) {
+        const curPan = targetYToVerticalPanNorm(
+          this.controls.target.y,
+          this.currentVesselTopY,
+          this.mode
+        );
+        const step = -deltaPx * 0.0024;
+        const nextPan = clamp(Math.round((curPan + step) * 100) / 100, -1, 1);
+        this.setVerticalPan(nextPan, true);
+        if (Math.abs(nextPan - this.lastReportedPan) >= 0.01) {
+          this.lastReportedPan = nextPan;
+          this.onPanChange?.(nextPan);
+        }
+        return;
+      }
+
       const dist = this.camera.position.distanceTo(this.controls.target);
       const curScale = cameraDistanceToZoomScale(dist, this.mode);
       const sensitivity = e.ctrlKey ? 0.0045 : 0.0022;
@@ -729,6 +844,44 @@ export class StudioSceneController {
     }
   }
 
+  public setInteractionMode(mode: StageInteractionMode): void {
+    this.interactionMode = mode;
+    if (mode === 'pan') {
+      this.controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+      this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+      this.controls.touches.ONE = THREE.TOUCH.PAN;
+    } else {
+      this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+      this.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+      this.controls.touches.ONE = THREE.TOUCH.ROTATE;
+    }
+    this.controls.update();
+  }
+
+  public setVerticalPan(panNorm: number, immediate = false): void {
+    const nextPan = clamp(panNorm, -1, 1);
+    const nextTargetY = verticalPanNormToTargetY(nextPan, this.currentVesselTopY, this.mode);
+    const deltaY = nextTargetY - this.controls.target.y;
+
+    this.hasUserPanned = Math.abs(nextPan) > 0.02;
+    this.desiredTarget.set(this.controls.target.x, nextTargetY, this.controls.target.z);
+    this.desiredCamPos.copy(this.camera.position).setY(this.camera.position.y + deltaY);
+    this.lastReportedPan = Math.round(nextPan * 100) / 100;
+
+    if (immediate || this.isSoftwareGl) {
+      this.suppressZoomNotify = true;
+      this.controls.target.copy(this.desiredTarget);
+      this._prevTarget.copy(this.controls.target);
+      this.camera.position.copy(this.desiredCamPos);
+      this.controls.update();
+      this.suppressZoomNotify = false;
+      this.animatingToCamera = false;
+    } else {
+      this.animatingToCamera = true;
+    }
+    this.requestRender();
+  }
+
   public setZoomScale(scaleFactor: number, immediate = false): void {
     const clampedScale = clamp(scaleFactor, STAGE_ZOOM_LIMITS.minScale, STAGE_ZOOM_LIMITS.maxScale);
     const targetDist = zoomScaleToCameraDistance(clampedScale, this.mode);
@@ -740,6 +893,15 @@ export class StudioSceneController {
       const focusBlend = clamp((clampedScale - 1.0) / 1.6, 0, 1);
       const nextTargetY = THREE.MathUtils.lerp(1.32, this.activeLabelFocusY, focusBlend);
       this.desiredTarget.set(0, nextTargetY, 0);
+      const panNorm = targetYToVerticalPanNorm(
+        nextTargetY,
+        this.currentVesselTopY,
+        this.mode
+      );
+      if (Math.abs(panNorm - this.lastReportedPan) >= 0.02) {
+        this.lastReportedPan = panNorm;
+        this.onPanChange?.(panNorm);
+      }
     } else {
       this.desiredTarget.copy(this.controls.target);
     }
@@ -776,6 +938,8 @@ export class StudioSceneController {
     this.inspectLabel = false;
     this.hasUserPanned = false;
     this.lastReportedZoom = 1;
+    this.lastReportedPan = 0;
+    this.onPanChange?.(0);
     this.syncCameraGoals(this.currentBasePitchDeg);
     if (immediate || this.isSoftwareGl) {
       this.suppressZoomNotify = true;
@@ -840,7 +1004,11 @@ export class StudioSceneController {
           : 0.36;
 
     const maxAniso = this.isSoftwareGl ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    const pal = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
+    const pal = resolveBackdropPalette(
+      config.studioBackdrop,
+      config.studioCustomBgHex,
+      config.cinematicPreset
+    );
     this.scene.background = transparent ? null : new THREE.Color(pal.wallHorizon);
     this.renderer.setClearColor(0x000000, transparent ? 0 : 1);
 
@@ -872,6 +1040,7 @@ export class StudioSceneController {
     const liftY = clamp(-activeTransform.posY * 2.1, -0.25, 0.85);
     const shiftX = clamp(activeTransform.posX * 2.6, -1.5, 1.5);
     const scaleZ = clamp(activeTransform.posZ, 0.72, 1.25);
+    this.currentVesselTopY = Math.max(1.85, Math.max(0, liftY) + vessel.totalHeightUnits * scaleZ);
 
     vessel.group.position.set(shiftX, Math.max(0, liftY), 0);
     vessel.group.scale.setScalar(scaleZ);
@@ -894,7 +1063,7 @@ export class StudioSceneController {
       this.sceneContent.add(d.mesh);
     });
 
-    this.lights.updateLighting(config);
+    this.renderer.toneMappingExposure = this.lights.updateLighting(config);
 
     if (Math.abs(this.currentBasePitchDeg - activeTransform.pitchDeg) > 0.05) {
       this.currentBasePitchDeg = activeTransform.pitchDeg;
@@ -918,7 +1087,11 @@ export class StudioSceneController {
     const { bottles, placements, logoImg, patternImg, studioBgImg, config, adjustments, overrides, transparent } =
       payload;
     const maxAniso = this.isSoftwareGl ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    const pal = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
+    const pal = resolveBackdropPalette(
+      config.studioBackdrop,
+      config.studioCustomBgHex,
+      config.cinematicPreset
+    );
     this.scene.background = transparent ? null : new THREE.Color(pal.wallHorizon);
     this.renderer.setClearColor(0x000000, transparent ? 0 : 1);
 
@@ -978,7 +1151,7 @@ export class StudioSceneController {
       });
     }
 
-    this.lights.updateLighting(config);
+    this.renderer.toneMappingExposure = this.lights.updateLighting(config);
     const pitch = config.transform?.pitchDeg ?? 0;
     if (Math.abs(this.currentBasePitchDeg - pitch) > 0.05) {
       this.currentBasePitchDeg = pitch;
@@ -1142,6 +1315,8 @@ class ThreeSnapshotEngine {
     const maxAniso = isSoftwareGl ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
     const cleanup = setupFn(scene, camera, isSoftwareGl, maxAniso);
+    renderer.toneMappingExposure =
+      typeof scene.userData.exposure === 'number' ? scene.userData.exposure : 0.95;
     renderer.render(scene, camera);
 
     const ctx = targetCanvas.getContext('2d');
@@ -1171,7 +1346,11 @@ class ThreeSnapshotEngine {
     this.renderSceneToTargetCanvas(
       targetCanvas,
       (scene, camera, isSoftwareGl, maxAniso) => {
-        const pal = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
+        const pal = resolveBackdropPalette(
+          config.studioBackdrop,
+          config.studioCustomBgHex,
+          config.cinematicPreset
+        );
         scene.background = transparent ? null : new THREE.Color(pal.wallHorizon);
         const rig = buildStudioStageRig(
           config,
@@ -1219,6 +1398,7 @@ class ThreeSnapshotEngine {
         discs.forEach((d) => scene.add(d.mesh));
 
         const lights = setupStudioLights(scene, config, isSoftwareGl, false);
+        scene.userData.exposure = lights.getTargetExposure();
         const pitchRad = (clamp(activeTransform.pitchDeg, -25, 25) * Math.PI) / 180;
         const dist = 6.25;
         camera.position.set(0, 1.48 + Math.sin(pitchRad) * dist * 0.55, Math.cos(pitchRad) * dist);
@@ -1297,7 +1477,11 @@ class ThreeSnapshotEngine {
     this.renderSceneToTargetCanvas(
       canvas,
       (scene, camera, isSoftwareGl, maxAniso) => {
-        const pal = resolveBackdropPalette(config.studioBackdrop, config.studioCustomBgHex);
+        const pal = resolveBackdropPalette(
+          config.studioBackdrop,
+          config.studioCustomBgHex,
+          config.cinematicPreset
+        );
         scene.background = transparent ? null : new THREE.Color(pal.wallHorizon);
         const rig = buildStudioStageRig(
           config,
@@ -1357,6 +1541,7 @@ class ThreeSnapshotEngine {
         }
 
         const lights = setupStudioLights(scene, config, isSoftwareGl, true);
+        scene.userData.exposure = lights.getTargetExposure();
         camera.fov = 32;
         camera.updateProjectionMatrix();
         const pitchRad = (clamp(config.transform?.pitchDeg ?? 0, -25, 25) * Math.PI) / 180;
@@ -1488,6 +1673,7 @@ class ThreeSnapshotEngine {
         }
 
         const lights = setupStudioLights(scene, syncedBrand, isSoftwareGl, true);
+        scene.userData.exposure = lights.getTargetExposure();
 
         return () => {
           built.forEach((v) => v.dispose());
@@ -2023,6 +2209,7 @@ class ThreeSnapshotEngine {
         }
 
         const lights = setupStudioLights(scene, syncedBrand, isSoftwareGl, true);
+        scene.userData.exposure = lights.getTargetExposure();
         if (p.isDark) {
           lights.hemiLight.intensity = 0.24;
           lights.fillLight.intensity = 0.25;

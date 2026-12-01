@@ -8,12 +8,22 @@ import {
   type BrandConfig,
 } from '../utils/mockupGeometry';
 import { loadImage } from '../utils/vesselRenderer';
-import { StudioSceneController, threeSnapshotEngine } from '../utils/threeStudioEngine';
+import {
+  StudioSceneController,
+  threeSnapshotEngine,
+  type StageInteractionMode,
+} from '../utils/threeStudioEngine';
 
 export interface StageZoomSignal {
   seq: number;
   scale?: number;
   stepFactor?: number;
+  immediate?: boolean;
+}
+
+export interface StagePanSignal {
+  seq: number;
+  panNorm: number;
   immediate?: boolean;
 }
 
@@ -31,6 +41,9 @@ interface BottleStageProps {
   cameraResetSignal?: number;
   zoomSignal?: StageZoomSignal | null;
   onZoomChange?: (scale: number) => void;
+  interactionMode?: StageInteractionMode;
+  panSignal?: StagePanSignal | null;
+  onPanChange?: (panNorm: number) => void;
   className?: string;
   renderResolution?: number;
 }
@@ -49,6 +62,9 @@ export const BottleStage: React.FC<BottleStageProps> = ({
   cameraResetSignal = 0,
   zoomSignal = null,
   onZoomChange,
+  interactionMode = 'orbit',
+  panSignal = null,
+  onPanChange,
   className = '',
   renderResolution = 768,
 }) => {
@@ -57,6 +73,8 @@ export const BottleStage: React.FC<BottleStageProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
+  const onPanChangeRef = useRef(onPanChange);
+  onPanChangeRef.current = onPanChange;
 
   const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null);
   const [patternImg, setPatternImg] = useState<HTMLImageElement | null>(null);
@@ -145,6 +163,7 @@ export const BottleStage: React.FC<BottleStageProps> = ({
       container,
       interactive: true,
       onZoomChange: (scale) => onZoomChangeRef.current?.(scale),
+      onPanChange: (panNorm) => onPanChangeRef.current?.(panNorm),
     });
     controllerRef.current = ctrl;
 
@@ -189,6 +208,12 @@ export const BottleStage: React.FC<BottleStageProps> = ({
     controllerRef.current?.setInspectLabel(inspectLabel);
   }, [interactive, inspectLabel]);
 
+  // Switch OrbitControls primary drag between Orbit (Rotate) and Pan (Slide)
+  useEffect(() => {
+    if (!interactive) return;
+    controllerRef.current?.setInteractionMode(interactionMode);
+  }, [interactive, interactionMode]);
+
   // Reset 3D OrbitControls camera via signal
   useEffect(() => {
     if (!interactive || cameraResetSignal === 0) return;
@@ -204,6 +229,12 @@ export const BottleStage: React.FC<BottleStageProps> = ({
       controllerRef.current?.zoomByStep(zoomSignal.stepFactor);
     }
   }, [interactive, zoomSignal]);
+
+  // Trigger vertical pan along vessel (base <-> trigger top) from scan controls
+  useEffect(() => {
+    if (!interactive || !panSignal || panSignal.seq === 0) return;
+    controllerRef.current?.setVerticalPan(panSignal.panNorm, Boolean(panSignal.immediate));
+  }, [interactive, panSignal]);
 
   // Non-interactive cards (Grid / Lineup): share single offscreen WebGL snapshot renderer
   useEffect(() => {
@@ -264,7 +295,9 @@ export const BottleStage: React.FC<BottleStageProps> = ({
         <div
           ref={mountRef}
           aria-label={`${bottle.name} interactive 3D mockup`}
-          className="h-full w-full cursor-grab active:cursor-grabbing touch-none"
+          className={`h-full w-full touch-none ${
+            interactionMode === 'pan' ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
+          }`}
         />
       ) : (
         <canvas

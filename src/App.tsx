@@ -509,6 +509,8 @@ export default function App() {
             activeTab={leftTab}
             onChangeTab={setLeftTab}
             bottles={bottles}
+            selectedBottle={selectedBottle}
+            onUpdateBottleProps={handleUpdateBottleProps}
             config={config}
             onChangeConfig={handlePatchConfig}
             showGuides={showGuides}
@@ -559,6 +561,7 @@ export default function App() {
             patternSrc={patternSrc}
             studioBgSrc={studioBgSrc}
             config={config}
+            onChangeConfig={handlePatchConfig}
             adjustments={adjustments}
             overrides={bottleOverrides}
             showGuides={showGuides}

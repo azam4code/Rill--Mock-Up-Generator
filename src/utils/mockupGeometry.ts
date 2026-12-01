@@ -1172,3 +1172,176 @@ export function shouldUseAnonymousCors(src: string, currentOrigin?: string): boo
     return false;
   }
 }
+
+export type LogoPlacementMode = 'bottom-small' | 'vertical-large';
+
+export function resolveLogoPlacementMode(config: BrandConfig): LogoPlacementMode {
+  if (
+    config.labelLayout === 'iconic-vertical' ||
+    Math.abs(config.logoRotationDeg ?? 0) >= 45
+  ) {
+    return 'vertical-large';
+  }
+  return 'bottom-small';
+}
+
+export function applyLogoPlacementToggle(mode: LogoPlacementMode): Partial<BrandConfig> {
+  if (mode === 'vertical-large') {
+    return {
+      labelLayout: 'iconic-vertical',
+      logoRotationDeg: -90,
+      logoWidthRatio: 0.58,
+      logoOffsetXRatio: 0,
+      logoPosYRatio: null,
+      textOffsetXRatio: 0,
+      textPosYRatio: null,
+      reusableOffsetXRatio: 0,
+      reusablePosYRatio: null,
+      reusableRotationDeg: 0,
+    };
+  }
+  return {
+    labelLayout: 'minimal-center',
+    logoRotationDeg: 0,
+    logoWidthRatio: 0.40,
+    logoOffsetXRatio: 0,
+    logoPosYRatio: null,
+    textOffsetXRatio: 0,
+    textPosYRatio: null,
+    reusableOffsetXRatio: 0,
+    reusablePosYRatio: null,
+    reusableRotationDeg: 90,
+  };
+}
+
+export function computeVerticalPanRange(
+  vesselHeightUnits: number,
+  mode: StudioStageMode
+): { minY: number; midY: number; maxY: number } {
+  if (mode === 'group') {
+    return { minY: 0.26, midY: 1.28, maxY: 2.48 };
+  }
+  const safeH = clamp(vesselHeightUnits, 1.4, 3.8);
+  return {
+    minY: 0.14,
+    midY: clamp(safeH * 0.5, 0.96, 1.45),
+    maxY: clamp(Math.max(1.88, safeH - 0.12), 1.75, 3.45),
+  };
+}
+
+export function verticalPanNormToTargetY(
+  panNorm: number,
+  vesselHeightUnits: number,
+  mode: StudioStageMode
+): number {
+  const n = clamp(panNorm, -1, 1);
+  const { minY, midY, maxY } = computeVerticalPanRange(vesselHeightUnits, mode);
+  if (n < 0) {
+    return clamp(minY + (midY - minY) * (1 + n), minY, midY);
+  }
+  return clamp(midY + (maxY - midY) * n, midY, maxY);
+}
+
+export function targetYToVerticalPanNorm(
+  targetY: number,
+  vesselHeightUnits: number,
+  mode: StudioStageMode
+): number {
+  const { minY, midY, maxY } = computeVerticalPanRange(vesselHeightUnits, mode);
+  const clampedY = clamp(targetY, minY, maxY);
+  if (clampedY < midY) {
+    const span = Math.max(0.01, midY - minY);
+    return Math.round(((clampedY - midY) / span) * 100) / 100;
+  }
+  const span = Math.max(0.01, maxY - midY);
+  return Math.round(((clampedY - midY) / span) * 100) / 100;
+}
+
+export interface CinematicLightingRig {
+  hemiSkyColor: string;
+  hemiIntensity: number;
+  keyColor: string;
+  keyIntensity: number;
+  fillColor: string;
+  fillIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+  softboxLeftColor: string;
+  softboxLeftIntensity: number;
+  softboxRightColor: string;
+  softboxRightIntensity: number;
+  exposure: number;
+}
+
+export function resolveCinematicLightingRig(
+  preset: CinematicLightingPreset = 'minimal-neutral'
+): CinematicLightingRig {
+  switch (preset) {
+    case 'nordic-morning':
+      return {
+        hemiSkyColor: '#F4F8FF',
+        hemiIntensity: 0.42,
+        keyColor: '#F0F6FF',
+        keyIntensity: 1.38,
+        fillColor: '#DCE8F6',
+        fillIntensity: 0.52,
+        rimColor: '#E8F3FF',
+        rimIntensity: 0.72,
+        softboxLeftColor: '#EEF5FF',
+        softboxLeftIntensity: 1.35,
+        softboxRightColor: '#D8E7F8',
+        softboxRightIntensity: 0.90,
+        exposure: 0.97,
+      };
+    case 'tokyo-moody':
+      return {
+        hemiSkyColor: '#3E5C54',
+        hemiIntensity: 0.24,
+        keyColor: '#FFE8D2',
+        keyIntensity: 1.44,
+        fillColor: '#2E544C',
+        fillIntensity: 0.30,
+        rimColor: '#7BE0C8',
+        rimIntensity: 0.96,
+        softboxLeftColor: '#FFDCC0',
+        softboxLeftIntensity: 1.08,
+        softboxRightColor: '#54AA96',
+        softboxRightIntensity: 0.86,
+        exposure: 1.02,
+      };
+    case 'california-golden':
+      return {
+        hemiSkyColor: '#FFF4E0',
+        hemiIntensity: 0.38,
+        keyColor: '#FFE2B4',
+        keyIntensity: 1.52,
+        fillColor: '#F4E4CE',
+        fillIntensity: 0.44,
+        rimColor: '#FFD694',
+        rimIntensity: 0.84,
+        softboxLeftColor: '#FFEAD0',
+        softboxLeftIntensity: 1.45,
+        softboxRightColor: '#F2D8B8',
+        softboxRightIntensity: 0.76,
+        exposure: 0.98,
+      };
+    case 'minimal-neutral':
+    default:
+      return {
+        hemiSkyColor: '#FFFCF5',
+        hemiIntensity: 0.35,
+        keyColor: '#FFFAF0',
+        keyIntensity: 1.32,
+        fillColor: '#F2F5F8',
+        fillIntensity: 0.39,
+        rimColor: '#FFFFFF',
+        rimIntensity: 0.58,
+        softboxLeftColor: '#FFFCF6',
+        softboxLeftIntensity: 1.25,
+        softboxRightColor: '#F6F8FA',
+        softboxRightIntensity: 0.78,
+        exposure: 0.95,
+      };
+  }
+}
+

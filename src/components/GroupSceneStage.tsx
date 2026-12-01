@@ -7,9 +7,12 @@ import type {
   GroupBottlePlacement,
 } from '../utils/mockupGeometry';
 import { loadImage } from '../utils/vesselRenderer';
-import { StudioSceneController } from '../utils/threeStudioEngine';
+import {
+  StudioSceneController,
+  type StageInteractionMode,
+} from '../utils/threeStudioEngine';
 
-import type { StageZoomSignal } from './BottleStage';
+import type { StagePanSignal, StageZoomSignal } from './BottleStage';
 
 interface GroupSceneStageProps {
   bottles: BottleVariant[];
@@ -23,6 +26,9 @@ interface GroupSceneStageProps {
   cameraResetSignal?: number;
   zoomSignal?: StageZoomSignal | null;
   onZoomChange?: (scale: number) => void;
+  interactionMode?: StageInteractionMode;
+  panSignal?: StagePanSignal | null;
+  onPanChange?: (panNorm: number) => void;
 }
 
 export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
@@ -37,11 +43,16 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
   cameraResetSignal = 0,
   zoomSignal = null,
   onZoomChange,
+  interactionMode = 'orbit',
+  panSignal = null,
+  onPanChange,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<StudioSceneController | null>(null);
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
+  const onPanChangeRef = useRef(onPanChange);
+  onPanChangeRef.current = onPanChange;
 
   const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null);
   const [patternImg, setPatternImg] = useState<HTMLImageElement | null>(null);
@@ -123,6 +134,7 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
       container,
       interactive: true,
       onZoomChange: (scale) => onZoomChangeRef.current?.(scale),
+      onPanChange: (panNorm) => onPanChangeRef.current?.(panNorm),
     });
     controllerRef.current = ctrl;
 
@@ -173,6 +185,15 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
     }
   }, [zoomSignal]);
 
+  useEffect(() => {
+    controllerRef.current?.setInteractionMode(interactionMode);
+  }, [interactionMode]);
+
+  useEffect(() => {
+    if (!panSignal || panSignal.seq === 0) return;
+    controllerRef.current?.setVerticalPan(panSignal.panNorm, Boolean(panSignal.immediate));
+  }, [panSignal]);
+
   return (
     <div
       className={`relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-[#E2DFD6] select-none ${
@@ -185,7 +206,9 @@ export const GroupSceneStage: React.FC<GroupSceneStageProps> = ({
       <div
         ref={mountRef}
         aria-label="Interactive 3D composite group studio scene preview"
-        className="h-full w-full cursor-grab active:cursor-grabbing touch-none"
+        className={`h-full w-full touch-none ${
+          interactionMode === 'pan' ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
+        }`}
       />
     </div>
   );

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOTTLE_VARIANTS } from '../data/bottles';
 import {
+  applyLogoPlacementToggle,
   applyWheelDeltaToZoomScale,
   buildGroupPlacements,
   cameraDistanceToZoomScale,
@@ -9,6 +10,7 @@ import {
   computeParametricBounds,
   computePhysicalLabelLayout,
   computePlacementMetrics,
+  computeVerticalPanRange,
   createCustomBottle,
   DEFAULT_ADJUSTMENT,
   DEFAULT_BRAND_CONFIG,
@@ -17,11 +19,15 @@ import {
   GROUP_EXPORT_DIMENSIONS,
   inferBottleTone,
   isDrawableImageSource,
+  resolveCinematicLightingRig,
   resolveInkStyle,
+  resolveLogoPlacementMode,
   shouldUseAnonymousCors,
   sortPlacementsByDepth,
   STAGE_ZOOM_LIMITS,
   STUDIO_LOOK_PRESETS,
+  targetYToVerticalPanNorm,
+  verticalPanNormToTargetY,
   zoomScaleToCameraDistance,
 } from './mockupGeometry';
 
@@ -296,5 +302,55 @@ test('shouldUseAnonymousCors skips same-origin, relative, data, and blob URLs', 
     true
   );
   assert.equal(shouldUseAnonymousCors('   ', 'https://ais-dev.run.app'), false);
+});
+
+test('applyLogoPlacementToggle switches between bottom-small and vertical-large without overwriting bottle silhouette or material', () => {
+  const verticalPatch = applyLogoPlacementToggle('vertical-large');
+  assert.equal(verticalPatch.labelLayout, 'iconic-vertical');
+  assert.equal(verticalPatch.logoRotationDeg, -90);
+  assert.equal(verticalPatch.logoWidthRatio, 0.58);
+  assert.equal('vesselSilhouette' in verticalPatch, false);
+  assert.equal('vesselMaterial' in verticalPatch, false);
+  assert.equal(
+    resolveLogoPlacementMode({ ...DEFAULT_BRAND_CONFIG, ...verticalPatch }),
+    'vertical-large'
+  );
+
+  const bottomPatch = applyLogoPlacementToggle('bottom-small');
+  assert.equal(bottomPatch.labelLayout, 'minimal-center');
+  assert.equal(bottomPatch.logoRotationDeg, 0);
+  assert.equal(bottomPatch.logoWidthRatio, 0.4);
+  assert.equal(
+    resolveLogoPlacementMode({ ...DEFAULT_BRAND_CONFIG, ...bottomPatch }),
+    'bottom-small'
+  );
+});
+
+test('verticalPanNormToTargetY spans smoothly from bottle base (-1) to closure top (+1) and round-trips cleanly', () => {
+  const vesselHeight = 2.65;
+  const range = computeVerticalPanRange(vesselHeight, 'single');
+  assert.ok(range.minY < range.midY && range.midY < range.maxY);
+
+  assert.equal(verticalPanNormToTargetY(-1, vesselHeight, 'single'), range.minY);
+  assert.equal(verticalPanNormToTargetY(0, vesselHeight, 'single'), range.midY);
+  assert.equal(verticalPanNormToTargetY(1, vesselHeight, 'single'), range.maxY);
+
+  for (const norm of [-1, -0.65, 0, 0.45, 1]) {
+    const targetY = verticalPanNormToTargetY(norm, vesselHeight, 'single');
+    const back = targetYToVerticalPanNorm(targetY, vesselHeight, 'single');
+    assert.ok(Math.abs(back - norm) <= 0.02, `expected ${back} close to ${norm}`);
+  }
+});
+
+test('resolveCinematicLightingRig returns distinct calibrated studio rigs for every environment', () => {
+  const minimal = resolveCinematicLightingRig('minimal-neutral');
+  const nordic = resolveCinematicLightingRig('nordic-morning');
+  const tokyo = resolveCinematicLightingRig('tokyo-moody');
+  const golden = resolveCinematicLightingRig('california-golden');
+
+  assert.notEqual(nordic.keyColor, golden.keyColor);
+  assert.notEqual(tokyo.rimColor, minimal.rimColor);
+  assert.ok(golden.keyIntensity > minimal.keyIntensity);
+  assert.ok(tokyo.rimIntensity > minimal.rimIntensity);
 });
 

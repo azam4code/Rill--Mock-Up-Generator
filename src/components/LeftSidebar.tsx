@@ -18,9 +18,11 @@ import {
 import type { BottleTone, BottleVariant } from '../data/bottles';
 import { HERO_SCENE_PRESETS, type HeroScenePreset } from '../data/heroScenes';
 import {
+  applyLogoPlacementToggle,
   DEFAULT_TRANSFORM,
   inferBottleTone,
   normalizeHex,
+  resolveLogoPlacementMode,
   SILHOUETTE_OPTIONS,
   STUDIO_LOOK_PRESETS,
   VESSEL_COLOR_SWATCHES,
@@ -60,6 +62,11 @@ interface LeftSidebarProps {
   activeTab: LeftSidebarTab;
   onChangeTab: (tab: LeftSidebarTab) => void;
   bottles: BottleVariant[];
+  selectedBottle: BottleVariant;
+  onUpdateBottleProps: (
+    bottleId: string,
+    patch: { productTitle?: string; productSubtitle?: string }
+  ) => void;
   config: BrandConfig;
   onChangeConfig: (patch: Partial<BrandConfig>) => void;
   showGuides: boolean;
@@ -103,6 +110,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   activeTab,
   onChangeTab,
   bottles,
+  selectedBottle,
+  onUpdateBottleProps,
   config,
   onChangeConfig,
   showGuides,
@@ -464,6 +473,56 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </button>
                 ))}
               </div>
+
+              {(config.vesselMaterial === 'satin-ceramic' ||
+                config.vesselMaterial === 'matte-fiber' ||
+                config.vesselMaterial === 'architectural-glass') && (
+                <div className="space-y-2 pt-1">
+                  <div>
+                    <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                      <label htmlFor="vessel-sss-slider">Subsurface Scattering (SSS)</label>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((config.sssIntensity ?? 0.55) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      id="vessel-sss-slider"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round((config.sssIntensity ?? 0.55) * 100)}
+                      onChange={(e) =>
+                        onChangeConfig({ sssIntensity: Number(e.target.value) / 100 })
+                      }
+                      className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                    />
+                  </div>
+
+                  {config.vesselMaterial === 'architectural-glass' && (
+                    <div>
+                      <div className="flex justify-between text-[11px] text-[#5C5E58]">
+                        <label htmlFor="glass-dispersion-slider">Chromatic Dispersion</label>
+                        <span className="font-mono tabular-nums">
+                          {Math.round((config.dispersionStrength ?? 0.45) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        id="glass-dispersion-slider"
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={Math.round((config.dispersionStrength ?? 0.45) * 100)}
+                        onChange={(e) =>
+                          onChangeConfig({ dispersionStrength: Number(e.target.value) / 100 })
+                        }
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* Bottle Silhouette (Industrial Form) */}
@@ -1576,35 +1635,84 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
             </section>
 
-            {/* Logo Library Presets & Advanced Adjustments */}
+            {/* Logo Library Presets & Quick Orientation Toggle */}
             <section className="space-y-2.5 border-b border-[#ECEAE3] pb-4">
-              <h2 className="text-xs font-semibold text-[#171816]">Logo & Brand Presets</h2>
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F2F0EA] p-1">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-[#171816]">Logo Orientation & Style</h2>
+                <span className="text-[10px] font-medium text-[#666862]">Any bottle</span>
+              </div>
+
+              <div
+                role="group"
+                aria-label="Logo placement toggle"
+                className="grid grid-cols-2 gap-1 rounded-lg bg-[#F2F0EA] p-1"
+              >
+                {(
+                  [
+                    { id: 'bottom-small', label: 'Small Bottom Logo' },
+                    { id: 'vertical-large', label: 'Vertical Spine Logo' },
+                  ] as const
+                ).map((modeOpt) => {
+                  const isActive =
+                    resolveLogoPlacementMode(config) === modeOpt.id &&
+                    config.labelLayout !== 'monogram-top' &&
+                    config.labelLayout !== 'apothecary-band';
+                  return (
+                    <button
+                      key={modeOpt.id}
+                      type="button"
+                      onClick={() => onChangeConfig(applyLogoPlacementToggle(modeOpt.id))}
+                      aria-pressed={isActive}
+                      className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        isActive
+                          ? 'bg-[#1F3A28] text-white shadow-xs'
+                          : 'text-[#5C5E58] hover:bg-white hover:text-[#171816]'
+                      }`}
+                    >
+                      {modeOpt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-1">
                 <button
                   type="button"
-                  onClick={() => onChangeConfig({ labelLayout: 'minimal-center', logoRotationDeg: 0, logoWidthRatio: 0.40 })}
-                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
-                >
-                  Clean Center
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeConfig({ labelLayout: 'iconic-vertical', logoRotationDeg: -90, logoWidthRatio: 0.58 })}
-                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
-                >
-                  Vertical Spine
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeConfig({ labelLayout: 'monogram-top', logoRotationDeg: 0, logoWidthRatio: 0.48 })}
-                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
+                  onClick={() =>
+                    onChangeConfig({
+                      labelLayout: 'monogram-top',
+                      logoRotationDeg: 0,
+                      logoWidthRatio: 0.48,
+                      logoOffsetXRatio: 0,
+                      logoPosYRatio: null,
+                    })
+                  }
+                  aria-pressed={config.labelLayout === 'monogram-top'}
+                  className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    config.labelLayout === 'monogram-top'
+                      ? 'border-[#1F3A28] bg-[#1F3A28]/10 text-[#1F3A28]'
+                      : 'border-[#DFDCD3] bg-[#FAF9F6] text-[#5C5E58] hover:text-[#171816]'
+                  }`}
                 >
                   Monogram Crest
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeConfig({ labelLayout: 'apothecary-band', logoRotationDeg: 0, logoWidthRatio: 0.44 })}
-                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[#666862] hover:bg-white hover:text-[#171816] transition-colors"
+                  onClick={() =>
+                    onChangeConfig({
+                      labelLayout: 'apothecary-band',
+                      logoRotationDeg: 0,
+                      logoWidthRatio: 0.44,
+                      logoOffsetXRatio: 0,
+                      logoPosYRatio: null,
+                    })
+                  }
+                  aria-pressed={config.labelLayout === 'apothecary-band'}
+                  className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    config.labelLayout === 'apothecary-band'
+                      ? 'border-[#1F3A28] bg-[#1F3A28]/10 text-[#1F3A28]'
+                      : 'border-[#DFDCD3] bg-[#FAF9F6] text-[#5C5E58] hover:text-[#171816]'
+                  }`}
                 >
                   Apothecary Band
                 </button>
@@ -1659,6 +1767,70 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     value={Math.round(config.textScale * 100)}
                     onChange={(e) => onChangeConfig({ textScale: Number(e.target.value) / 100 })}
                     className="mt-1 h-1.5 w-full cursor-pointer accent-[#1F3A28]"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Active Bottle Title, Tagline & Vertical Mark Text */}
+            <section className="space-y-2.5 border-b border-[#ECEAE3] pb-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-[#171816]">Bottle Tagline & Copy</h2>
+                <span className="truncate font-mono text-[10px] text-[#666862]">
+                  {selectedBottle.code}. {selectedBottle.shortName}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                <div>
+                  <label
+                    htmlFor="brand-tab-title"
+                    className="block text-[11px] font-medium text-[#5C5E58]"
+                  >
+                    Formula Title
+                  </label>
+                  <input
+                    id="brand-tab-title"
+                    type="text"
+                    value={selectedBottle.productTitle}
+                    onChange={(e) =>
+                      onUpdateBottleProps(selectedBottle.id, { productTitle: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-md border border-[#DFDCD3] bg-white px-2.5 py-1.5 text-xs text-[#171816] focus:border-[#1F3A28] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="brand-tab-tagline"
+                    className="block text-[11px] font-medium text-[#5C5E58]"
+                  >
+                    Tagline / Subtitle
+                  </label>
+                  <input
+                    id="brand-tab-tagline"
+                    type="text"
+                    value={selectedBottle.productSubtitle}
+                    onChange={(e) =>
+                      onUpdateBottleProps(selectedBottle.id, { productSubtitle: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-md border border-[#DFDCD3] bg-white px-2.5 py-1.5 text-xs text-[#171816] focus:border-[#1F3A28] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="brand-tab-spine-copy"
+                    className="block text-[11px] font-medium text-[#5C5E58]"
+                  >
+                    Vertical Spine Copy
+                  </label>
+                  <input
+                    id="brand-tab-spine-copy"
+                    type="text"
+                    value={config.reusableText}
+                    onChange={(e) => onChangeConfig({ reusableText: e.target.value })}
+                    className="mt-1 w-full rounded-md border border-[#DFDCD3] bg-white px-2.5 py-1.5 text-xs text-[#171816] focus:border-[#1F3A28] focus:outline-none"
                   />
                 </div>
               </div>

@@ -102,9 +102,12 @@ function buildBodyLathePoints(
   const chamferIn = isCupertino
     ? Math.min(radius * 0.06, heelH * 0.45)
     : Math.min(radius * 0.12, heelH * 0.72);
+  const puntDepth = isCupertino ? Math.min(heelH * 0.28, 0.014) : Math.min(heelH * 0.52, 0.028);
 
-  // Base bottom center -> chamfered heel (or stepped Kyoto plinth)
-  pts.push(new THREE.Vector2(0.0001, 0));
+  // Recessed base punt -> crisp foot ring on y=0 -> chamfered heel (or stepped Kyoto plinth)
+  pts.push(new THREE.Vector2(0.0001, puntDepth));
+  pts.push(new THREE.Vector2(radius * 0.44, puntDepth * 0.78));
+  pts.push(new THREE.Vector2(radius * 0.68, 0.001));
   pts.push(new THREE.Vector2(radius - chamferIn, 0));
   if (isKyoto) {
     pts.push(new THREE.Vector2(radius * 0.96, heelH * 0.22));
@@ -244,20 +247,69 @@ function buildExtrudedShapeGeometry(
   shape: THREE.Shape,
   depth: number,
   bevelSize: number,
-  bevelThickness: number
+  bevelThickness: number,
+  bevelSegments = 5,
+  curveSegments = 28
 ): THREE.ExtrudeGeometry {
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: true,
-    bevelSegments: 3,
+    bevelSegments,
     steps: 1,
     bevelSize,
     bevelThickness,
-    curveSegments: 14,
+    curveSegments,
   });
   geo.translate(0, 0, -depth * 0.5);
   geo.computeVertexNormals();
   return geo;
+}
+
+function applyCeramicSssMaterialTuning(
+  mat: THREE.MeshPhysicalMaterial,
+  bodyHex: string,
+  sssIntensity: number,
+  lightAngleDeg: number,
+  isCeramic: boolean
+): void {
+  const sss = clamp(sssIntensity, 0, 1);
+  if (sss <= 0.01) return;
+
+  const baseCol = new THREE.Color(bodyHex);
+  const warmScatter = baseCol.clone().lerp(new THREE.Color('#FFF3DF'), isCeramic ? 0.56 : 0.42);
+
+  mat.sheen = isCeramic ? 0.24 + sss * 0.46 : 0.08 + sss * 0.20;
+  mat.sheenRoughness = isCeramic ? 0.44 : 0.68;
+  mat.sheenColor = warmScatter.clone();
+
+  const angleRad = (clamp(lightAngleDeg, -75, 75) * Math.PI) / 180;
+  const keyDir = new THREE.Vector3(Math.sin(angleRad), 0.72, Math.cos(angleRad) * 0.75).normalize();
+  const scatterScale = (isCeramic ? 0.24 : 0.13) * sss;
+
+  mat.customProgramCacheKey = () => 'rill-vessel-sss-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSssStrength = { value: scatterScale };
+    shader.uniforms.uSssColor = { value: warmScatter };
+    shader.uniforms.uSssLightDir = { value: keyDir };
+
+    shader.fragmentShader =
+      `
+      uniform float uSssStrength;
+      uniform vec3 uSssColor;
+      uniform vec3 uSssLightDir;
+      ` + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      float rillWrapNdL = clamp((dot(normal, normalize(uSssLightDir)) + 0.42) / 1.42, 0.0, 1.0);
+      float rillFresnel = pow(1.0 - clamp(dot(normal, geometryViewDir), 0.0, 1.0), 2.15);
+      float rillBackScatter = clamp(dot(-geometryViewDir, normalize(uSssLightDir)) * 0.5 + 0.5, 0.0, 1.0);
+      outgoingLight += uSssColor * diffuseColor.rgb * (rillWrapNdL * 0.26 + rillFresnel * rillBackScatter * 0.48) * uSssStrength;
+      #include <opaque_fragment>
+      `
+    );
+  };
 }
 
 function buildClosureAssembly(
@@ -396,123 +448,277 @@ function buildClosureAssembly(
     return { group, topY: headBaseY + headH };
   }
 
-  // Trigger Sprayer Family ('ergonomic-trigger', 'fine-mist', 'heavy-trigger')
+  // Sculpted Architectural Trigger Sprayer Family ('ergonomic-trigger', 'fine-mist', 'heavy-trigger')
   const isFineMist = closureType === 'fine-mist';
   const isHeavy = closureType === 'heavy-trigger';
 
-  const screwH = radius * (isFineMist ? 0.50 : 0.44);
-  const screwR = neckR * 1.09;
+  // 1. Chamfered Screw Collar Skirt + Fine Tactile Grip Flutes
+  const screwH = radius * (isFineMist ? 0.44 : 0.40);
+  const screwR = neckR * 1.11;
   const screwPts = [
+    new THREE.Vector2(neckR * 0.90, seatY),
     new THREE.Vector2(screwR * 0.96, seatY),
     new THREE.Vector2(screwR, seatY + screwH * 0.08),
-    new THREE.Vector2(screwR, seatY + screwH * 0.90),
-    new THREE.Vector2(screwR * 0.85, seatY + screwH),
+    new THREE.Vector2(screwR, seatY + screwH * 0.78),
+    new THREE.Vector2(screwR * 0.95, seatY + screwH * 0.86),
+    new THREE.Vector2(screwR * 0.78, seatY + screwH),
     new THREE.Vector2(screwR * 0.56, seatY + screwH),
   ];
-  const screwGeo = addGeo(new THREE.LatheGeometry(screwPts, 48, -Math.PI, Math.PI * 2));
+  const screwGeo = addGeo(new THREE.LatheGeometry(screwPts, 56, -Math.PI, Math.PI * 2));
   const screwMesh = new THREE.Mesh(screwGeo, closureMat);
   screwMesh.castShadow = true;
   screwMesh.receiveShadow = true;
   group.add(screwMesh);
 
-  // Tapered neck riser column
-  const riserH = radius * (isFineMist ? 0.36 : 0.24);
-  const riserR = screwR * (isFineMist ? 0.54 : 0.64);
-  const riserGeo = addGeo(new THREE.CylinderGeometry(riserR * 0.94, riserR, riserH, 32));
+  // Subtle vertical grip flutes around lower screw skirt (knurled industrial precision)
+  const fluteCount = 24;
+  const fluteGeo = addGeo(
+    new THREE.CapsuleGeometry(screwR * 0.022, screwH * 0.44, 4, 8)
+  );
+  const fluteBaseY = seatY + screwH * 0.40;
+  for (let fi = 0; fi < fluteCount; fi++) {
+    const ang = (fi / fluteCount) * Math.PI * 2;
+    const flute = new THREE.Mesh(fluteGeo, closureMat);
+    flute.position.set(
+      Math.cos(ang) * (screwR * 0.995),
+      fluteBaseY,
+      Math.sin(ang) * (screwR * 0.995)
+    );
+    group.add(flute);
+  }
+
+  // Accent lock-collar bezel between screw skirt and curved throat
+  const collarBezelGeo = addGeo(
+    new THREE.CylinderGeometry(screwR * 0.67, screwR * 0.76, screwH * 0.10, 48)
+  );
+  const collarBezel = new THREE.Mesh(collarBezelGeo, accentMat);
+  collarBezel.position.y = seatY + screwH + screwH * 0.04;
+  collarBezel.castShadow = true;
+  group.add(collarBezel);
+
+  // 2. Smooth Swept Neck Throat (Lathe curve rising into upper shroud fairing)
+  const riserBaseY = seatY + screwH + screwH * 0.08;
+  const riserH = radius * (isFineMist ? 0.34 : isHeavy ? 0.25 : 0.27);
+  const riserR = screwR * (isFineMist ? 0.50 : isHeavy ? 0.66 : 0.58);
+  const riserPts = [
+    new THREE.Vector2(riserR * 1.05, riserBaseY),
+    new THREE.Vector2(riserR * 0.96, riserBaseY + riserH * 0.28),
+    new THREE.Vector2(riserR * 0.92, riserBaseY + riserH * 0.65),
+    new THREE.Vector2(riserR * 1.12, riserBaseY + riserH),
+    new THREE.Vector2(0.001, riserBaseY + riserH),
+  ];
+  const riserGeo = addGeo(new THREE.LatheGeometry(riserPts, 48, -Math.PI, Math.PI * 2));
   const riserMesh = new THREE.Mesh(riserGeo, closureMat);
-  riserMesh.position.y = seatY + screwH + riserH * 0.5;
   riserMesh.castShadow = true;
+  riserMesh.receiveShadow = true;
   group.add(riserMesh);
 
-  // Sculpted Sprayer Shroud / Hood (ExtrudeGeometry with bevels)
-  const shroudBaseY = seatY + screwH + riserH * 0.78;
-  const nozzleX = -radius * (isHeavy ? 0.94 : isFineMist ? 0.80 : 0.88);
-  const tailX = radius * (isHeavy ? 0.74 : isFineMist ? 0.62 : 0.68);
-  const hoodPeakY = shroudBaseY + radius * (isHeavy ? 0.56 : isFineMist ? 0.44 : 0.49);
+  // 3. Sculpted Sweeping Fairing Shroud (pure cubic Beziers, high curveSegments & 5-segment chamfers)
+  const shroudBaseY = riserBaseY + riserH * 0.76;
+  const nozzleX = -radius * (isHeavy ? 0.94 : isFineMist ? 0.84 : 0.88);
+  const tailX = radius * (isHeavy ? 0.72 : isFineMist ? 0.58 : 0.66);
+  const hoodPeakY = shroudBaseY + radius * (isHeavy ? 0.54 : isFineMist ? 0.38 : 0.46);
+  const turretCenterY = shroudBaseY + radius * (isFineMist ? 0.20 : 0.22);
+  const turretRadius = radius * (isHeavy ? 0.115 : isFineMist ? 0.082 : 0.098);
 
   const hoodShape = new THREE.Shape();
   if (isFineMist) {
-    hoodShape.moveTo(nozzleX, shroudBaseY + radius * 0.16);
-    hoodShape.quadraticCurveTo(0, hoodPeakY + radius * 0.04, tailX - radius * 0.08, hoodPeakY - radius * 0.08);
-    hoodShape.quadraticCurveTo(tailX + radius * 0.06, shroudBaseY + radius * 0.10, tailX, shroudBaseY);
-    hoodShape.lineTo(-riserR * 0.9, shroudBaseY);
-    hoodShape.quadraticCurveTo(-radius * 0.44, shroudBaseY + radius * 0.28, nozzleX, shroudBaseY + radius * 0.28);
-  } else {
-    hoodShape.moveTo(nozzleX, shroudBaseY + radius * 0.12);
-    hoodShape.lineTo(-radius * 0.12, hoodPeakY);
+    // Sleek laboratory/Aesop micro-trigger: tapered streamlined capsule head
+    hoodShape.moveTo(nozzleX + radius * 0.06, turretCenterY - turretRadius * 0.78);
     hoodShape.bezierCurveTo(
-      radius * 0.45,
-      hoodPeakY,
-      tailX,
-      shroudBaseY + radius * 0.24,
-      tailX,
+      nozzleX + radius * 0.02,
+      turretCenterY + turretRadius * 1.05,
+      -radius * 0.28,
+      hoodPeakY + radius * 0.03,
+      radius * 0.14,
+      hoodPeakY
+    );
+    hoodShape.bezierCurveTo(
+      tailX * 0.72,
+      hoodPeakY - radius * 0.02,
+      tailX + radius * 0.04,
+      shroudBaseY + radius * 0.22,
+      tailX - radius * 0.02,
       shroudBaseY + radius * 0.04
     );
-    hoodShape.quadraticCurveTo(tailX, shroudBaseY - radius * 0.04, riserR * 0.95, shroudBaseY);
-    hoodShape.lineTo(-riserR * 0.85, shroudBaseY);
-    hoodShape.lineTo(nozzleX + radius * 0.10, shroudBaseY + radius * 0.30);
-    hoodShape.lineTo(nozzleX, shroudBaseY + radius * 0.28);
+    hoodShape.bezierCurveTo(
+      tailX * 0.55,
+      shroudBaseY - radius * 0.04,
+      riserR * 1.1,
+      shroudBaseY - radius * 0.02,
+      riserR * 0.65,
+      shroudBaseY
+    );
+    hoodShape.lineTo(-riserR * 0.78, shroudBaseY);
+    hoodShape.bezierCurveTo(
+      -radius * 0.42,
+      shroudBaseY + radius * 0.12,
+      nozzleX + radius * 0.22,
+      turretCenterY - turretRadius * 0.88,
+      nozzleX + radius * 0.06,
+      turretCenterY - turretRadius * 0.78
+    );
+  } else {
+    // Contoured architectural dome fairing with smooth brow & ergonomic palm tail
+    hoodShape.moveTo(nozzleX + radius * 0.06, turretCenterY - turretRadius * 0.78);
+    hoodShape.bezierCurveTo(
+      nozzleX + radius * 0.01,
+      turretCenterY + turretRadius * 1.12,
+      -radius * 0.46,
+      hoodPeakY - radius * 0.04,
+      -radius * 0.06,
+      hoodPeakY
+    );
+    hoodShape.bezierCurveTo(
+      radius * 0.34,
+      hoodPeakY + radius * 0.02,
+      tailX + radius * 0.05,
+      shroudBaseY + radius * 0.28,
+      tailX,
+      shroudBaseY + radius * 0.05
+    );
+    hoodShape.bezierCurveTo(
+      tailX - radius * 0.06,
+      shroudBaseY - radius * 0.045,
+      riserR * 1.15,
+      shroudBaseY - radius * 0.03,
+      riserR * 0.75,
+      shroudBaseY
+    );
+    hoodShape.lineTo(-riserR * 0.75, shroudBaseY);
+    hoodShape.bezierCurveTo(
+      -radius * 0.40,
+      shroudBaseY + radius * 0.11,
+      nozzleX + radius * 0.26,
+      turretCenterY - turretRadius * 0.85,
+      nozzleX + radius * 0.06,
+      turretCenterY - turretRadius * 0.78
+    );
   }
   hoodShape.closePath();
 
-  const hoodDepth = riserR * (isHeavy ? 1.55 : isFineMist ? 1.15 : 1.35);
+  const hoodDepth = riserR * (isHeavy ? 1.48 : isFineMist ? 1.05 : 1.28);
+  const bevelR = radius * (isFineMist ? 0.042 : 0.052);
   const hoodGeo = addGeo(
-    buildExtrudedShapeGeometry(hoodShape, hoodDepth, radius * 0.04, radius * 0.04)
+    buildExtrudedShapeGeometry(hoodShape, hoodDepth, bevelR, bevelR, 5, 28)
   );
   const hoodMesh = new THREE.Mesh(hoodGeo, closureMat);
   hoodMesh.castShadow = true;
   hoodMesh.receiveShadow = true;
   group.add(hoodMesh);
 
-  // Ergonomic Finger Trigger Lever
-  const trigShape = new THREE.Shape();
-  const trigTopY = shroudBaseY + radius * 0.14;
-  const trigBotY = seatY + screwH * 0.22;
-  const trigTipX = -radius * (isHeavy ? 0.84 : 0.74);
-  const trigThick = radius * (isHeavy ? 0.12 : 0.095);
-
-  trigShape.moveTo(-riserR * 0.55, trigTopY);
-  trigShape.bezierCurveTo(
-    -radius * 0.48,
-    trigTopY - (trigTopY - trigBotY) * 0.35,
-    -radius * 0.64,
-    trigBotY + radius * 0.12,
-    trigTipX,
-    trigBotY
+  // Subtle metallic/accent side pivot hinge pins where the trigger mounts inside cheek cheeks
+  const pinGeo = addGeo(
+    new THREE.CylinderGeometry(radius * 0.036, radius * 0.036, hoodDepth + bevelR * 2.06, 20)
   );
-  trigShape.lineTo(trigTipX + trigThick, trigBotY - radius * 0.03);
+  pinGeo.rotateX(Math.PI / 2);
+  const pinMesh = new THREE.Mesh(pinGeo, accentMat);
+  pinMesh.position.set(-riserR * 0.42, shroudBaseY + radius * 0.095, 0);
+  group.add(pinMesh);
+
+  // 4. Sculpted Ergonomic 2-Finger Curved Trigger Blade (rounded tip hook, concave saddle)
+  const trigShape = new THREE.Shape();
+  const trigTopY = shroudBaseY + radius * 0.11;
+  const trigBotY = seatY + screwH * (isFineMist ? 0.24 : 0.14);
+  const trigTipX = -radius * (isHeavy ? 0.82 : isFineMist ? 0.68 : 0.74);
+  const trigWidth = radius * (isHeavy ? 0.115 : isFineMist ? 0.078 : 0.095);
+
+  trigShape.moveTo(-riserR * 0.62, trigTopY);
   trigShape.bezierCurveTo(
-    -radius * 0.48,
-    trigBotY + radius * 0.12,
-    -radius * 0.35,
-    trigTopY - (trigTopY - trigBotY) * 0.45,
-    -riserR * 0.36,
-    trigTopY - radius * 0.12
+    -radius * 0.44,
+    trigTopY - (trigTopY - trigBotY) * 0.30,
+    -radius * 0.56,
+    trigBotY + radius * 0.18,
+    trigTipX,
+    trigBotY + radius * 0.03
+  );
+  // Smooth rounded finger-hook tip (eliminates jagged wedge ends)
+  trigShape.quadraticCurveTo(
+    trigTipX + trigWidth * 0.38,
+    trigBotY - radius * 0.055,
+    trigTipX + trigWidth * 0.92,
+    trigBotY + radius * 0.01
+  );
+  trigShape.bezierCurveTo(
+    -radius * 0.42,
+    trigBotY + radius * 0.15,
+    -radius * 0.31,
+    trigTopY - (trigTopY - trigBotY) * 0.42,
+    -riserR * 0.32,
+    trigTopY - radius * 0.08
   );
   trigShape.closePath();
 
+  const trigDepth = hoodDepth * (isFineMist ? 0.46 : 0.52);
   const trigGeo = addGeo(
-    buildExtrudedShapeGeometry(trigShape, hoodDepth * 0.52, radius * 0.025, radius * 0.025)
+    buildExtrudedShapeGeometry(trigShape, trigDepth, radius * 0.022, radius * 0.022, 4, 24)
   );
   const trigMesh = new THREE.Mesh(trigGeo, closureMat);
   trigMesh.castShadow = true;
+  trigMesh.receiveShadow = true;
   group.add(trigMesh);
 
-  // Rotating Square/Hex Nozzle Tip + Dark Orifice Bore
-  const nozSize = radius * (isHeavy ? 0.19 : 0.15);
-  const nozGeo = addGeo(new THREE.BoxGeometry(radius * 0.12, nozSize, nozSize));
-  const nozMesh = new THREE.Mesh(nozGeo, closureMat);
-  nozMesh.position.set(nozzleX - radius * 0.04, shroudBaseY + radius * 0.20, 0);
-  nozMesh.castShadow = true;
-  group.add(nozMesh);
+  // 5. Tapered Cylindrical / Faceted Spray Turret + Accent Collar + Recessed Atomizer Insert (Zero BoxGeometry!)
+  const sleeveLen = radius * 0.09;
+  const turretLen = radius * (isHeavy ? 0.15 : isFineMist ? 0.13 : 0.14);
+  const turretPts = [
+    new THREE.Vector2(turretRadius * 1.12, 0),
+    new THREE.Vector2(turretRadius * 1.12, sleeveLen * 0.75),
+    new THREE.Vector2(turretRadius * 1.02, sleeveLen),
+    new THREE.Vector2(turretRadius * 0.94, sleeveLen + turretLen * 0.86),
+    new THREE.Vector2(turretRadius * 0.78, sleeveLen + turretLen),
+    new THREE.Vector2(turretRadius * 0.50, sleeveLen + turretLen),
+    new THREE.Vector2(turretRadius * 0.48, sleeveLen + turretLen * 0.92),
+    new THREE.Vector2(0.001, sleeveLen + turretLen * 0.92),
+  ];
 
-  const orificeGeo = addGeo(new THREE.CylinderGeometry(nozSize * 0.24, nozSize * 0.24, radius * 0.03, 16));
-  orificeGeo.rotateZ(Math.PI / 2);
-  const orificeMesh = new THREE.Mesh(orificeGeo, darkRecessMat);
-  orificeMesh.position.set(nozzleX - radius * 0.10, shroudBaseY + radius * 0.20, 0);
-  group.add(orificeMesh);
+  // Accent collar sleeve transitioning cleanly out of shroud
+  const collarSleeveGeo = addGeo(
+    new THREE.CylinderGeometry(turretRadius * 1.06, turretRadius * 1.14, sleeveLen, 24)
+  );
+  collarSleeveGeo.rotateZ(Math.PI / 2);
+  const collarSleeve = new THREE.Mesh(collarSleeveGeo, accentMat);
+  collarSleeve.position.set(nozzleX + sleeveLen * 0.45, turretCenterY, 0);
+  collarSleeve.castShadow = true;
+  group.add(collarSleeve);
 
-  return { group, topY: hoodPeakY };
+  // Faceted octagonal spray turret tip (oriented along -X)
+  const turretGeo = addGeo(new THREE.LatheGeometry(turretPts, 8, -Math.PI, Math.PI * 2));
+  turretGeo.rotateZ(Math.PI / 2);
+  const turretMesh = new THREE.Mesh(turretGeo, closureMat);
+  turretMesh.position.set(nozzleX + sleeveLen * 0.55, turretCenterY, 0);
+  turretMesh.castShadow = true;
+  turretMesh.receiveShadow = true;
+  group.add(turretMesh);
+
+  // Subtle top lock indicator ridge on turret dial
+  const lugGeo = addGeo(
+    new THREE.CapsuleGeometry(turretRadius * 0.14, turretLen * 0.48, 4, 8)
+  );
+  lugGeo.rotateZ(Math.PI / 2);
+  const lugMesh = new THREE.Mesh(lugGeo, closureMat);
+  lugMesh.position.set(nozzleX - turretLen * 0.36, turretCenterY + turretRadius * 0.92, 0);
+  group.add(lugMesh);
+
+  // Recessed dark atomizer cup & centered mist orifice pinhole
+  const frontTipX = nozzleX + sleeveLen * 0.55 - (sleeveLen + turretLen);
+  const cupGeo = addGeo(
+    new THREE.CylinderGeometry(turretRadius * 0.44, turretRadius * 0.44, radius * 0.018, 20)
+  );
+  cupGeo.rotateZ(Math.PI / 2);
+  const cupMesh = new THREE.Mesh(cupGeo, darkRecessMat);
+  cupMesh.position.set(frontTipX + radius * 0.004, turretCenterY, 0);
+  group.add(cupMesh);
+
+  const pinHoleGeo = addGeo(
+    new THREE.CylinderGeometry(turretRadius * 0.14, turretRadius * 0.14, radius * 0.022, 16)
+  );
+  pinHoleGeo.rotateZ(Math.PI / 2);
+  const pinHoleMesh = new THREE.Mesh(pinHoleGeo, accentMat);
+  pinHoleMesh.position.set(frontTipX + radius * 0.002, turretCenterY, 0);
+  group.add(pinHoleMesh);
+
+  return { group, topY: hoodPeakY + bevelR };
 }
 
 export interface BuildVesselOptions {
@@ -597,21 +803,25 @@ export function buildThreeBottleVessel(
     silhouette
   );
 
+  const radialSegs = silhouette === 'oval-flask' || silhouette === 'stockholm-prism' ? 96 : 84;
+  const sssIntensity = clamp(config.sssIntensity ?? 0.52, 0, 1);
+  const dispersionStrength = clamp(config.dispersionStrength ?? 0.40, 0, 1);
+
   if (isGlass) {
     const isForest = bottle.tone === 'forest';
     const isSage = bottle.tone === 'sage';
     // 1. Inner Botanical Liquid Core (deep tinted core for legible typography & true dip-tube refraction look)
     const liquidTopY = heelH + (torsoTop - heelH) * 0.85;
-    const liquidR = radius * 0.87;
+    const liquidR = radius * 0.86;
     const liquidPts = [
-      new THREE.Vector2(0.001, heelH * 0.82),
-      new THREE.Vector2(liquidR * 0.94, heelH * 0.82),
-      new THREE.Vector2(liquidR, heelH * 1.15),
+      new THREE.Vector2(0.001, heelH * 1.15),
+      new THREE.Vector2(liquidR * 0.90, heelH * 1.15),
+      new THREE.Vector2(liquidR, heelH * 1.45),
       new THREE.Vector2(liquidR, liquidTopY),
       new THREE.Vector2(liquidR * 0.84, liquidTopY + radius * 0.05),
       new THREE.Vector2(0.001, liquidTopY + radius * 0.04),
     ];
-    const liquidGeo = trackGeo(new THREE.LatheGeometry(liquidPts, 56, -Math.PI, Math.PI * 2));
+    const liquidGeo = trackGeo(new THREE.LatheGeometry(liquidPts, 64, -Math.PI, Math.PI * 2));
     deformSilhouetteCrossSection(liquidGeo, silhouette, torsoTop, neckBottom);
     const liquidColor = isForest
       ? new THREE.Color(bottle.bodyHex).lerp(new THREE.Color('#0E1A12'), 0.25)
@@ -619,13 +829,13 @@ export function buildThreeBottleVessel(
     const liquidMat = trackMat(
       new THREE.MeshPhysicalMaterial({
         color: liquidColor,
-        roughness: 0.12,
+        roughness: 0.08 + sssIntensity * 0.10,
         metalness: 0.0,
         transparent: true,
-        opacity: isForest ? 0.80 : isSage ? 0.62 : 0.52,
+        opacity: (isForest ? 0.64 : isSage ? 0.46 : 0.36) + sssIntensity * 0.06,
         ior: 1.33,
-        clearcoat: 0.7,
-        envMapIntensity: 0.7,
+        clearcoat: 0.80,
+        envMapIntensity: 0.85,
         depthWrite: false,
       })
     );
@@ -638,16 +848,16 @@ export function buildThreeBottleVessel(
       new THREE.Vector3(0, neckTop + 0.04, 0),
       new THREE.Vector3(radius * 0.05, neckBottom * 0.86, radius * 0.02),
       new THREE.Vector3(radius * 0.22, torsoTop * 0.45, radius * 0.04),
-      new THREE.Vector3(radius * 0.36, heelH * 1.15, radius * 0.06),
+      new THREE.Vector3(radius * 0.36, heelH * 1.25, radius * 0.06),
     ]);
-    const tubeGeo = trackGeo(new THREE.TubeGeometry(tubeCurve, 24, clamp(radius * 0.042, 0.012, 0.02), 12, false));
+    const tubeGeo = trackGeo(new THREE.TubeGeometry(tubeCurve, 28, clamp(radius * 0.040, 0.011, 0.019), 14, false));
     const tubeMat = trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: '#DCE2DE',
-        roughness: 0.24,
+        color: '#E0E6E2',
+        roughness: 0.22,
         metalness: 0.0,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.74,
         depthWrite: false,
       })
     );
@@ -655,25 +865,34 @@ export function buildThreeBottleVessel(
     tubeMesh.renderOrder = 3;
     root.add(tubeMesh);
 
-    // 3. Optical Glass Vessel Wall (clear center + glossy specular rim)
-    const glassGeo = trackGeo(new THREE.LatheGeometry(bodyPts, 72, -Math.PI, Math.PI * 2));
+    // 3. Optical Glass Vessel Wall (native chromatic dispersion + subtle grazing spectral edge shimmer)
+    const glassGeo = trackGeo(new THREE.LatheGeometry(bodyPts, radialSegs, -Math.PI, Math.PI * 2));
     deformSilhouetteCrossSection(glassGeo, silhouette, torsoTop, neckBottom);
     glassGeo.computeTangents();
     const glassMat = trackMat(
       new THREE.MeshPhysicalMaterial({
         color: isSoftwareGl ? new THREE.Color(bottle.bodyHex) : 0xffffff,
-        roughness: 0.07,
+        roughness: 0.06 + sssIntensity * 0.08,
         metalness: 0.0,
-        transmission: isSoftwareGl ? 0 : 0.88,
+        transmission: isSoftwareGl ? 0 : 0.89,
         transparent: true,
         opacity: isSoftwareGl ? (isForest ? 0.34 : 0.22) : 1,
         ior: 1.52,
-        thickness: 0.38,
-        attenuationDistance: 1.2,
+        dispersion: dispersionStrength * 4.5,
+        iridescence: dispersionStrength * 0.24,
+        iridescenceIOR: 1.36,
+        iridescenceThicknessMinimum: 190,
+        iridescenceThicknessMaximum: 410,
+        thickness: 0.42 + sssIntensity * 0.34,
+        attenuationDistance: 1.45 - sssIntensity * 0.50,
         attenuationColor: new THREE.Color(bottle.bodyHex),
+        sheen: sssIntensity * 0.28,
+        sheenRoughness: 0.45,
+        sheenColor: new THREE.Color(bottle.bodyHex).lerp(new THREE.Color('#FFFFFF'), 0.55),
         clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
-        envMapIntensity: 1.45,
+        clearcoatRoughness: 0.05,
+        specularIntensity: 1.0,
+        envMapIntensity: 1.55,
         bumpMap: config.patternMode !== 'none' ? texSet.bumpMap : null,
         bumpScale: 0.008,
         depthWrite: false,
@@ -692,7 +911,7 @@ export function buildThreeBottleVessel(
         radius * 1.003,
         radius * 1.003,
         torsoH,
-        72,
+        radialSegs,
         8,
         true,
         -Math.PI,
@@ -723,8 +942,8 @@ export function buildThreeBottleVessel(
     decalMesh.renderOrder = 5;
     root.add(decalMesh);
   } else {
-    // Opaque Seamless PBR Vessel Body (Matte Fiber, Brushed Aluminum, Satin Ceramic)
-    const bodyGeo = trackGeo(new THREE.LatheGeometry(bodyPts, 72, -Math.PI, Math.PI * 2));
+    // Opaque Seamless PBR Vessel Body (Matte Fiber, Brushed Aluminum, Satin Ceramic with SSS)
+    const bodyGeo = trackGeo(new THREE.LatheGeometry(bodyPts, radialSegs, -Math.PI, Math.PI * 2));
     applyTorsoLinearUvs(bodyGeo, heelH, torsoTop);
     deformSilhouetteCrossSection(bodyGeo, silhouette, torsoTop, neckBottom);
 
@@ -740,11 +959,21 @@ export function buildThreeBottleVessel(
         bumpScale: config.patternMode === 'fluted' ? 0.016 : isMetal ? 0.012 : 0.009,
         roughness: 1.0,
         metalness: 1.0,
-        clearcoat: isCeramic ? 0.52 : isMetal ? 0.16 : 0.04,
-        clearcoatRoughness: isCeramic ? 0.22 : 0.34,
-        envMapIntensity: isMetal ? 1.12 : isCeramic ? 0.78 : 0.44,
+        clearcoat: isCeramic ? 0.58 : isMetal ? 0.18 : 0.05,
+        clearcoatRoughness: isCeramic ? 0.19 : 0.32,
+        specularIntensity: isCeramic ? 0.92 : isMetal ? 1.0 : 0.65,
+        envMapIntensity: isMetal ? 1.18 : isCeramic ? 0.86 : 0.48,
       })
     );
+    if (!isMetal) {
+      applyCeramicSssMaterialTuning(
+        bodyMat,
+        bottle.bodyHex,
+        sssIntensity,
+        config.studioLightAngleDeg ?? 32,
+        isCeramic
+      );
+    }
     const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
